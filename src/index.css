@@ -1,0 +1,75 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: 'Times New Roman', Times, 'Noto Serif Bengali', Georgia, serif;
+  --font-serif: 'Times New Roman', Times, 'Noto Serif Bengali', Georgia, serif;
+  --font-mono: 'Times New Roman', Times, 'Noto Serif Bengali', Georgia, serif;
+}
+
+@layer base {
+  :root {
+    --font-display: 'Times New Roman', Times, 'Noto Serif Bengali', Georgia, serif;
+    --font-body: 'Times New Roman', Times, 'Noto Serif Bengali', Georgia, serif;
+    --font-mono: 'Times New Roman', Times, 'Noto Serif Bengali', Georgia, serif;
+  }
+
+  html, body {
+    font-family: 'Times New Roman', Times, 'Noto Serif Bengali', Georgia, serif;
+    background-color: #EAF6F5;
+    color: #0F2537;
+    margin: 0;
+  }
+
+  button, input, select, textarea, h1, h2, h3, h4, .font-display {
+    font-family: 'Times New Roman', Times, 'Noto Serif Bengali', Georgia, serif;
+  }
+
+  code, pre, .font-mono {
+    font-family: 'Times New Roman', Times, 'Noto Serif Bengali', Georgia, serif;
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.pb-safe {
+  padding-bottom: max(env(safe-area-inset-bottom, 0px), 0px);
+}
+
+/* Custom subtle scrollbars for clinical drawers */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #B4D4D2;
+  border-radius: 3px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #82B5B2;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

@@ -1,0 +1,8 @@
+{
+  "name": "ClinicaMD — Academic Hospital & Diagnostic Simulator",
+  "description": "An interactive Project Hospital-inspired clinical simulation and academic diagnostic platform for doctors, featuring 10 specialized hospital departments, medical facilities, real-time patient management, and evidence-based ICD-10 case rounds.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
