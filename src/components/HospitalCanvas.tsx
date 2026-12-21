@@ -753,9 +753,34 @@ export const HospitalCanvas: React.FC<HospitalCanvasProps> = ({
         ctx.fillStyle = p.stability < 40 ? '#C81E1E' : p.stability < 70 ? '#D97706' : '#059669';
         ctx.fillRect(px - barW / 2, py + 13, (barW * Math.max(0, Math.min(100, p.stability))) / 100, barH);
 
+        // Live Countdown Timer beneath stability bar
+        const reqTx = p.caseData.treatments.filter((tr) => tr.isRequired);
+        const isCaseStabilized =
+          p.diagnosisLocked &&
+          reqTx.length > 0 &&
+          reqTx.every((tr) => p.appliedTreatments.includes(tr.id));
+        const secsLeft = Math.max(0, Math.ceil(p.timeRemainingSec));
+        const mmss = `${String(Math.floor(secsLeft / 60)).padStart(2, '0')}:${String(secsLeft % 60).padStart(2, '0')}`;
+        const timerBadgeText = isCaseStabilized ? 'OK' : mmss;
+        ctx.font = '700 8.5px ui-monospace, SFMono-Regular, Menlo, monospace';
+        const timerW = ctx.measureText(timerBadgeText).width + 6;
+        ctx.fillStyle = 'rgba(252, 255, 254, 0.92)';
+        ctx.beginPath();
+        ctx.roundRect(px - timerW / 2, py + 18, timerW, 11, 2.5);
+        ctx.fill();
+        ctx.fillStyle = isCaseStabilized
+          ? '#047857'
+          : secsLeft <= 30
+            ? '#C81E1E'
+            : secsLeft <= 60
+              ? '#B45309'
+              : '#1E3B3F';
+        ctx.textAlign = 'center';
+        ctx.fillText(timerBadgeText, px, py + 26.2);
+
         // Nameplate when hovered or selected
         if (isSelected || isHovered) {
-          const label = `${p.caseData.patientProfile.name} (${Math.round(p.stability)}%)`;
+          const label = `${p.caseData.patientProfile.name} · ${Math.round(p.stability)}% · ${isCaseStabilized ? 'STABILIZED' : mmss}`;
           ctx.font = '700 11px "Times New Roman", Times, Georgia, serif';
           const tw = ctx.measureText(label).width + 14;
           ctx.fillStyle = '#0F2537';

@@ -1,28 +1,55 @@
-import React, { useState } from 'react';
-import { CompletedCaseRecord } from '../types/clinical';
+import React, { useEffect, useState } from 'react';
+import { CompletedCaseRecord, SbaQuizResult } from '../types/clinical';
 import { getDepartmentById } from '../data/departments';
-import { BookOpen, CheckCircle2, AlertTriangle, Download, X, ClipboardCheck } from 'lucide-react';
+import { formatTaka } from '../utils/currency';
+import { SbaQuizPanel } from './SbaQuizPanel';
+import {
+  BookOpen,
+  CheckCircle2,
+  AlertTriangle,
+  Download,
+  X,
+  ClipboardCheck,
+  GraduationCap,
+  Clock,
+  ShieldAlert,
+} from 'lucide-react';
 
 interface AcademicDebriefModalProps {
   record: CompletedCaseRecord;
+  initialTab?: 'sba' | 'debrief' | 'monograph';
+  onSaveSbaResult?: (recordId: string, result: SbaQuizResult) => void;
   onClose: () => void;
 }
 
-export const AcademicDebriefModal: React.FC<AcademicDebriefModalProps> = ({ record, onClose }) => {
-  const [activeView, setActiveView] = useState<'debrief' | 'monograph'>('debrief');
+export const AcademicDebriefModal: React.FC<AcademicDebriefModalProps> = ({
+  record,
+  initialTab = 'sba',
+  onSaveSbaResult,
+  onClose,
+}) => {
+  const [activeView, setActiveView] = useState<'sba' | 'debrief' | 'monograph'>(initialTab);
   const dept = getDepartmentById(record.departmentId);
   const { academicDebrief, nelsonRef, textbookMonograph } = record.caseData;
+
+  useEffect(() => {
+    setActiveView(initialTab);
+  }, [record.id, initialTab]);
+
+  const wrongDecisions = record.wrongDecisions ?? [];
+  const totalStabilityPenalty = wrongDecisions.reduce((sum, ev) => sum + Math.abs(ev.stabilityPenalty), 0);
 
   const handleExportReport = () => {
     const payload = {
       exportedAt: new Date().toISOString(),
-      platform: 'Pandoras Box The Game — Victoria Pediatric Hospital (Nelson Part XXI)',
+      platform: 'Pandoras Box The Game — Victoria Pediatric Hospital (Nelson Part XIV & XXI)',
       caseSummary: {
         patient: record.patientName,
         diagnosis: record.diagnosisName,
         icd10: record.icd10,
         department: dept.name,
         outcome: record.outcome,
+        deathCause: record.deathCause ?? null,
         mode: record.mode,
       },
       nelsonReference: nelsonRef,
@@ -31,9 +58,14 @@ export const AcademicDebriefModal: React.FC<AcademicDebriefModalProps> = ({ reco
         testsOrdered: record.testsOrderedCount,
         keyTestsOrdered: record.necessaryTestsOrdered,
         totalKeyTests: record.totalKeyTests,
+        diagnosticBudgetBdt: record.diagnosticBudgetBdt ?? null,
+        diagnosticSpentBdt: record.diagnosticSpentBdt ?? null,
         harmEvents: record.harmEventsCount,
+        wrongDecisionsCount: record.wrongDecisionsCount ?? wrongDecisions.length,
+        wrongDecisions,
         durationSeconds: record.timeSeconds,
       },
+      sbaQuizResult: record.sbaResult ?? null,
       academicDebrief,
       textbookMonograph,
     };
@@ -58,7 +90,11 @@ export const AcademicDebriefModal: React.FC<AcademicDebriefModalProps> = ({ reco
                   record.outcome === 'DECEASED' ? 'text-[#C81E1E]' : 'text-[#047857]'
                 }`}
               >
-                {record.outcome === 'DECEASED' ? 'MORTALITY REVIEW' : 'CASE RESOLVED'}
+                {record.outcome === 'DECEASED'
+                  ? record.deathCause === 'TIMEOUT'
+                    ? 'MORTALITY REVIEW (TIMEOUT)'
+                    : 'MORTALITY REVIEW (INSTABILITY)'
+                  : 'CASE RESOLVED'}
               </span>
               <span aria-hidden="true">·</span>
               <span>{dept.name}</span>
@@ -86,13 +122,29 @@ export const AcademicDebriefModal: React.FC<AcademicDebriefModalProps> = ({ reco
           </button>
         </div>
 
-        {/* Segmented Sub-Tab Switcher */}
+        {/* 3-Tab Segmented Sub-Tab Switcher */}
         <div className="px-4 sm:px-6 py-2.5 bg-[#F8FAFC] border-b border-[#DCE4EC] shrink-0">
-          <div className="grid grid-cols-2 gap-1 p-1 bg-[#E2E8F0]/70 rounded-lg max-w-md">
+          <div className="grid grid-cols-3 gap-1 p-1 bg-[#E2E8F0]/70 rounded-lg max-w-2xl">
+            <button
+              type="button"
+              onClick={() => setActiveView('sba')}
+              className={`min-h-[42px] px-2 sm:px-3 py-1.5 text-xs font-semibold rounded-md transition-colors flex items-center justify-center gap-1.5 cursor-pointer ${
+                activeView === 'sba'
+                  ? 'bg-white text-[#0D7A6F] shadow-xs'
+                  : 'text-[#475569] hover:text-[#0F2537]'
+              }`}
+            >
+              <GraduationCap className="w-3.5 h-3.5 shrink-0" />
+              <span className="truncate">
+                {record.sbaResult
+                  ? `SBA Quiz (${record.sbaResult.correct}/${record.sbaResult.total})`
+                  : 'SBA Quiz (5 Options)'}
+              </span>
+            </button>
             <button
               type="button"
               onClick={() => setActiveView('debrief')}
-              className={`min-h-[40px] px-2.5 sm:px-3 py-1.5 text-xs font-semibold rounded-md transition-colors flex items-center justify-center gap-1.5 cursor-pointer ${
+              className={`min-h-[42px] px-2 sm:px-3 py-1.5 text-xs font-semibold rounded-md transition-colors flex items-center justify-center gap-1.5 cursor-pointer ${
                 activeView === 'debrief'
                   ? 'bg-white text-[#0F2537] shadow-xs'
                   : 'text-[#475569] hover:text-[#0F2537]'
@@ -104,7 +156,7 @@ export const AcademicDebriefModal: React.FC<AcademicDebriefModalProps> = ({ reco
             <button
               type="button"
               onClick={() => setActiveView('monograph')}
-              className={`min-h-[40px] px-2.5 sm:px-3 py-1.5 text-xs font-semibold rounded-md transition-colors flex items-center justify-center gap-1.5 cursor-pointer ${
+              className={`min-h-[42px] px-2 sm:px-3 py-1.5 text-xs font-semibold rounded-md transition-colors flex items-center justify-center gap-1.5 cursor-pointer ${
                 activeView === 'monograph'
                   ? 'bg-white text-[#0D7A6F] shadow-xs'
                   : 'text-[#475569] hover:text-[#0F2537]'
@@ -118,7 +170,14 @@ export const AcademicDebriefModal: React.FC<AcademicDebriefModalProps> = ({ reco
 
         {/* Body */}
         <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-4 sm:py-5 space-y-5 sm:space-y-6">
-          {activeView === 'debrief' ? (
+          {activeView === 'sba' ? (
+            <SbaQuizPanel
+              key={record.id}
+              caseData={record.caseData}
+              existingResult={record.sbaResult}
+              onSaveResult={(result) => onSaveSbaResult?.(record.id, result)}
+            />
+          ) : activeView === 'debrief' ? (
             <>
               {/* Quantitative Clinical Rubric Strip */}
               <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 pb-5 border-b border-[#E2E8F0]">
@@ -177,7 +236,51 @@ export const AcademicDebriefModal: React.FC<AcademicDebriefModalProps> = ({ reco
                 <span className="tabular-nums">
                   Adverse Safety Events: <strong>{record.harmEventsCount}</strong>
                 </span>
+                {record.diagnosticBudgetBdt !== undefined && (
+                  <span className="tabular-nums font-mono text-[#0D7A6F]">
+                    Diagnostic Spend:{' '}
+                    <strong>
+                      {formatTaka(record.diagnosticSpentBdt ?? 0)} / {formatTaka(record.diagnosticBudgetBdt)}
+                    </strong>
+                  </span>
+                )}
+                {record.deathCause && (
+                  <span className="flex items-center gap-1 text-[#C81E1E] font-semibold">
+                    <Clock className="w-3.5 h-3.5" />
+                    <span>
+                      Cause of Death: {record.deathCause === 'TIMEOUT' ? 'Countdown Expired' : '0% Stability Collapse'}
+                    </span>
+                  </span>
+                )}
               </div>
+
+              {/* Wrong Clinical Decisions Penalty Audit */}
+              {wrongDecisions.length > 0 && (
+                <div className="rounded-xl border border-[#FECACA] bg-[#FEF2F2] p-3.5 space-y-2">
+                  <div className="flex items-center justify-between gap-2 text-xs font-bold text-[#991B1B]">
+                    <span className="flex items-center gap-1.5">
+                      <ShieldAlert className="w-4 h-4 shrink-0" />
+                      <span>Clinical Errors &amp; Stability Penalties ({wrongDecisions.length})</span>
+                    </span>
+                    <span className="font-mono tabular-nums">-{totalStabilityPenalty}% total</span>
+                  </div>
+                  <ul className="space-y-1.5">
+                    {wrongDecisions.map((ev) => (
+                      <li
+                        key={ev.id}
+                        className="flex items-start justify-between gap-3 text-xs text-[#7F1D1D] bg-white/80 rounded-lg px-2.5 py-1.5 border border-[#FECACA]"
+                      >
+                        <span>
+                          <strong className="font-semibold">{ev.action}:</strong> {ev.reason}
+                        </span>
+                        <span className="font-mono font-bold text-[#C81E1E] tabular-nums shrink-0">
+                          {ev.stabilityPenalty}%
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
 
               {/* Academic Pathophysiology & Diagnostic Criteria */}
               <div className="space-y-4">
@@ -217,13 +320,22 @@ export const AcademicDebriefModal: React.FC<AcademicDebriefModalProps> = ({ reco
                     <BookOpen className="w-4 h-4 text-[#0D7A6F] shrink-0" />
                     <span>Evidence Reference: {academicDebrief.guidelineReference}</span>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => setActiveView('monograph')}
-                    className="font-semibold text-[#0D7A6F] hover:underline cursor-pointer"
-                  >
-                    Read Full Disease Monograph →
-                  </button>
+                  <div className="flex flex-wrap items-center gap-4">
+                    <button
+                      type="button"
+                      onClick={() => setActiveView('sba')}
+                      className="font-semibold text-[#0F2537] hover:text-[#0D7A6F] hover:underline cursor-pointer"
+                    >
+                      5-Option Academic SBA Quiz →
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setActiveView('monograph')}
+                      className="font-semibold text-[#0D7A6F] hover:underline cursor-pointer"
+                    >
+                      Read Full Disease Monograph →
+                    </button>
+                  </div>
                 </div>
               </div>
             </>

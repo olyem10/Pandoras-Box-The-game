@@ -12,6 +12,7 @@ import { INVESTIGATIONS, PHYSICAL_EXAMS, getInvestigationById } from '../data/in
 import { getFallbackInvestigationResult } from '../data/clinicalCases';
 import { EcgVisualizer } from './EcgVisualizer';
 import { t } from '../utils/i18n';
+import { formatTaka } from '../utils/currency';
 import {
   Stethoscope,
   FlaskConical,
@@ -24,7 +25,18 @@ import {
   Clock,
   BookOpen,
   Lock,
+  ShieldAlert,
+  ChevronDown,
+  ChevronUp,
+  Wallet,
 } from 'lucide-react';
+
+function formatCountdown(seconds: number): string {
+  const safe = Math.max(0, Math.ceil(seconds));
+  const mins = Math.floor(safe / 60);
+  const secs = safe % 60;
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+}
 
 interface PatientChartDrawerProps {
   patient: ActivePatient;
@@ -61,6 +73,7 @@ export const PatientChartDrawer: React.FC<PatientChartDrawerProps> = ({
   const [invFilter, setInvFilter] = useState<'ALL' | InvestigationCategory>('ALL');
   const [pendingDiagnosis, setPendingDiagnosis] = useState<string>(patient.selectedDiagnosisIcd10 || '');
   const [revealedRefIds, setRevealedRefIds] = useState<Record<string, boolean>>({});
+  const [penaltyLogExpanded, setPenaltyLogExpanded] = useState(false);
 
   const { caseData, vitalsLive } = patient;
   const currentDept = getDepartmentById(patient.currentDepartment);
@@ -78,6 +91,54 @@ export const PatientChartDrawer: React.FC<PatientChartDrawerProps> = ({
     patient.appliedTreatments.includes(tr.id)
   ).length;
   const readyForDischarge = patient.diagnosisLocked && completedRequiredCount === requiredTreatments.length;
+
+  const timeRemainingSec = Math.max(0, patient.timeRemainingSec);
+  const timeLimitSec = Math.max(1, patient.timeLimitSec);
+  const timeProgressPct = Math.max(0, Math.min(100, (timeRemainingSec / timeLimitSec) * 100));
+  const timerStateLabel = readyForDischarge
+    ? 'STABILIZED'
+    : timeRemainingSec <= 30
+      ? 'TIME CRITICAL'
+      : timeRemainingSec <= 60
+        ? 'TIME LOW'
+        : 'ON CLOCK';
+  const timerTextColor = readyForDischarge
+    ? 'text-[#047857]'
+    : timeRemainingSec <= 30
+      ? 'text-[#C81E1E]'
+      : timeRemainingSec <= 60
+        ? 'text-[#B45309]'
+        : 'text-[#0D7A6F]';
+  const timerBarColor = readyForDischarge
+    ? 'bg-[#059669]'
+    : timeRemainingSec <= 30
+      ? 'bg-[#C81E1E]'
+      : timeRemainingSec <= 60
+        ? 'bg-[#D97706]'
+        : 'bg-[#0D7A6F]';
+
+  const wrongDecisions = patient.wrongDecisions ?? [];
+  const totalPenaltyPct = wrongDecisions.reduce((acc, ev) => acc + Math.abs(ev.stabilityPenalty), 0);
+
+  const diagnosticBudgetBdt = Math.max(0, patient.diagnosticBudgetBdt ?? 0);
+  const diagnosticSpentBdt = Math.max(0, patient.diagnosticSpentBdt ?? 0);
+  const remainingCaseBudget = Math.max(0, diagnosticBudgetBdt - diagnosticSpentBdt);
+  const budgetRemainingPct =
+    diagnosticBudgetBdt > 0
+      ? Math.max(0, Math.min(100, (remainingCaseBudget / diagnosticBudgetBdt) * 100))
+      : 0;
+  const budgetTextColor =
+    budgetRemainingPct <= 15
+      ? 'text-[#C81E1E]'
+      : budgetRemainingPct <= 35
+        ? 'text-[#B45309]'
+        : 'text-[#0D7A6F]';
+  const budgetBarColor =
+    budgetRemainingPct <= 15
+      ? 'bg-[#C81E1E]'
+      : budgetRemainingPct <= 35
+        ? 'bg-[#D97706]'
+        : 'bg-[#0D7A6F]';
 
   const filteredInvestigations = INVESTIGATIONS.filter((inv) =>
     invFilter === 'ALL' ? true : inv.category === invFilter
@@ -132,30 +193,76 @@ export const PatientChartDrawer: React.FC<PatientChartDrawerProps> = ({
           </button>
         </div>
 
-        {/* Stability Meter & Transfer Bar */}
-        <div className="mt-2.5 sm:mt-3 pt-2.5 sm:pt-3 border-t border-[#F1F5F9] flex flex-col sm:flex-row sm:flex-wrap sm:items-center justify-between gap-2.5 sm:gap-3">
-          <div className="flex-1 min-w-0 sm:min-w-[170px]">
-            <div className="flex items-center justify-between text-xs mb-1">
-              <span className="text-[#64748B]">Physiologic Stability</span>
-              <span className={`font-mono font-semibold tabular-nums ${stabilityTextColor}`}>
-                {Math.round(patient.stability)}% · {stabilityLabel}
+        {/* Stability Meter, Countdown Timer & Transfer Bar */}
+        <div className="mt-2.5 sm:mt-3 pt-2.5 sm:pt-3 border-t border-[#F1F5F9] space-y-2.5">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <div className="min-w-0">
+              <div className="flex items-center justify-between text-xs mb-1">
+                <span className="text-[#64748B]">Physiologic Stability</span>
+                <span className={`font-mono font-semibold tabular-nums ${stabilityTextColor}`}>
+                  {Math.round(patient.stability)}% · {stabilityLabel}
+                </span>
+              </div>
+              <div className="w-full h-1.5 bg-[#E2E8F0] rounded-full overflow-hidden">
+                <div
+                  className={`h-full transition-all duration-300 ${stabilityBarColor}`}
+                  style={{ width: `${Math.max(0, Math.min(100, patient.stability))}%` }}
+                />
+              </div>
+            </div>
+
+            <div className="min-w-0">
+              <div className="flex items-center justify-between text-xs mb-1">
+                <span className="text-[#64748B] flex items-center gap-1">
+                  {readyForDischarge ? (
+                    <CheckCircle2 className="w-3.5 h-3.5 text-[#047857] shrink-0" />
+                  ) : (
+                    <Clock className={`w-3.5 h-3.5 shrink-0 ${timerTextColor}`} />
+                  )}
+                  <span>{t(lang, 'timeRemaining')}</span>
+                </span>
+                <span className={`font-mono font-semibold tabular-nums ${timerTextColor}`}>
+                  {formatCountdown(timeRemainingSec)} · {timerStateLabel}
+                </span>
+              </div>
+              <div className="w-full h-1.5 bg-[#E2E8F0] rounded-full overflow-hidden">
+                <div
+                  className={`h-full transition-all duration-300 ${timerBarColor}`}
+                  style={{ width: `${readyForDischarge ? 100 : timeProgressPct}%` }}
+                />
+              </div>
+            </div>
+          </div>
+
+          {/* Per-Patient Minimum Diagnostic Budget Bar (BDT) */}
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center justify-between gap-1 text-xs mb-1">
+              <span className="text-[#64748B] flex items-center gap-1">
+                <Wallet className={`w-3.5 h-3.5 shrink-0 ${budgetTextColor}`} />
+                <span>{t(lang, 'diagnosticBudget')}</span>
+              </span>
+              <span className={`font-mono font-semibold tabular-nums ${budgetTextColor}`}>
+                {formatTaka(remainingCaseBudget)} / {formatTaka(diagnosticBudgetBdt)}{' '}
+                <span className="text-[11px] font-normal text-[#64748B]">
+                  ({t(lang, 'spentBudget')}: {formatTaka(diagnosticSpentBdt)})
+                </span>
               </span>
             </div>
             <div className="w-full h-1.5 bg-[#E2E8F0] rounded-full overflow-hidden">
               <div
-                className={`h-full transition-all duration-300 ${stabilityBarColor}`}
-                style={{ width: `${Math.max(0, Math.min(100, patient.stability))}%` }}
+                className={`h-full transition-all duration-300 ${budgetBarColor}`}
+                style={{ width: `${budgetRemainingPct}%` }}
               />
             </div>
           </div>
 
-          <div className="flex items-center gap-1.5 w-full sm:w-auto shrink-0">
+          <div className="flex items-center gap-1.5 w-full">
             <ArrowRightLeft className="w-3.5 h-3.5 text-[#64748B] shrink-0" />
             <select
               aria-label={t(lang, 'transferDept')}
               value={patient.currentDepartment}
               onChange={(e) => onTransferDepartment(patient.instanceId, e.target.value as DepartmentId)}
-              className="flex-1 sm:flex-initial min-w-0 max-w-full text-xs font-medium bg-[#F8FAFC] border border-[#CBD5E1] rounded-md px-2 py-2 sm:py-1.5 text-[#0F2537] focus:outline-none focus:ring-2 focus:ring-[#0D7A6F]/30 cursor-pointer"
+              className="flex-1 min-w-0 max-w-full text-xs font-medium bg-[#F8FAFC] border border-[#CBD5E1] rounded-md px-2 py-2 sm:py-1.5 text-[#0F2537] focus:outline-none focus:ring-2 focus:ring-[#0D7A6F]/30 cursor-pointer"
             >
               {DEPARTMENTS.filter(
                 (d) => !['radiology', 'clinical_lab', 'biopsy_path', 'genetics_subspec'].includes(d.id)
@@ -208,6 +315,44 @@ export const PatientChartDrawer: React.FC<PatientChartDrawerProps> = ({
           </div>
         </div>
       </div>
+
+      {/* Wrong Clinical Decisions & Stability Penalty Log */}
+      {wrongDecisions.length > 0 && (
+        <div className="bg-[#FEF2F2] border-b border-[#FECACA] px-3.5 py-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => setPenaltyLogExpanded((prev) => !prev)}
+            className="w-full flex items-center justify-between gap-2 text-xs font-semibold text-[#991B1B] cursor-pointer"
+          >
+            <span className="flex items-center gap-1.5 min-w-0">
+              <ShieldAlert className="w-3.5 h-3.5 shrink-0 text-[#C81E1E]" />
+              <span className="truncate">
+                {t(lang, 'stabilityPenalty')}: {wrongDecisions.length}{' '}
+                {wrongDecisions.length === 1 ? 'error' : 'errors'}
+              </span>
+            </span>
+            <span className="flex items-center gap-1.5 font-mono tabular-nums shrink-0 text-[#C81E1E]">
+              <span>-{totalPenaltyPct}%</span>
+              {penaltyLogExpanded ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+            </span>
+          </button>
+          <div className="mt-1.5 space-y-1 max-h-24 overflow-y-auto">
+            {(penaltyLogExpanded ? wrongDecisions.slice().reverse() : wrongDecisions.slice(-1)).map((ev) => (
+              <div
+                key={ev.id}
+                className="flex items-start justify-between gap-2 text-[11px] text-[#7F1D1D] leading-snug"
+              >
+                <span className="min-w-0">
+                  <strong>{ev.action}:</strong> {ev.reason}
+                </span>
+                <span className="font-mono font-bold text-[#C81E1E] tabular-nums shrink-0">
+                  {ev.stabilityPenalty}%
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* Clinical Workflow Segmented Tabs */}
       <div className="px-2.5 sm:px-4 py-2 sm:py-2.5 bg-white border-b border-[#DCE4EC] shrink-0">
@@ -340,6 +485,31 @@ export const PatientChartDrawer: React.FC<PatientChartDrawerProps> = ({
         {/* TAB 2: DIAGNOSTIC WORKUP (LABS, IMAGING, SPECIALIST) */}
         {activeTab === 'workup' && (
           <>
+            {/* Per-Patient Diagnostic Budget Allowance Card */}
+            <div className="bg-[#F2FAF9] border border-[#CBE7E3] rounded-lg p-3 space-y-1.5">
+              <div className="flex items-center justify-between gap-2 text-xs">
+                <span className="font-semibold text-[#0F2537] flex items-center gap-1.5">
+                  <Wallet className="w-3.5 h-3.5 text-[#0D7A6F] shrink-0" />
+                  <span>{t(lang, 'diagnosticBudget')}</span>
+                </span>
+                <span className={`font-mono font-bold tabular-nums ${budgetTextColor}`}>
+                  {t(lang, 'remainingBudget')}: {formatTaka(remainingCaseBudget)}
+                </span>
+              </div>
+              <div className="flex items-center justify-between text-[11px] text-[#475569] font-mono tabular-nums">
+                <span>
+                  {t(lang, 'spentBudget')}: {formatTaka(diagnosticSpentBdt)}
+                </span>
+                <span>Limit: {formatTaka(diagnosticBudgetBdt)}</span>
+              </div>
+              <div className="w-full h-1.5 bg-[#DCE4EC] rounded-full overflow-hidden">
+                <div
+                  className={`h-full transition-all duration-300 ${budgetBarColor}`}
+                  style={{ width: `${budgetRemainingPct}%` }}
+                />
+              </div>
+            </div>
+
             {/* Completed Results Section */}
             {completedInvIds.length > 0 && (
               <div className="space-y-3">
@@ -452,6 +622,8 @@ export const PatientChartDrawer: React.FC<PatientChartDrawerProps> = ({
                 {filteredInvestigations.map((inv) => {
                   const state = patient.orderedInvestigations[inv.id];
                   const dept = getDepartmentById(inv.departmentId);
+                  const overCaseBudget = inv.cost > remainingCaseBudget;
+                  const overHospitalFund = gameMode === 'SHIFT' && budget < inv.cost;
                   return (
                     <div key={inv.id} className="py-2.5 flex items-center justify-between gap-3">
                       <div className="min-w-0">
@@ -459,7 +631,13 @@ export const PatientChartDrawer: React.FC<PatientChartDrawerProps> = ({
                         <div className="text-[11px] text-[#64748B] flex items-center gap-1.5 mt-0.5">
                           <span>{dept.name}</span>
                           <span aria-hidden="true">·</span>
-                          <span className="font-mono tabular-nums">${inv.cost}</span>
+                          <span
+                            className={`font-mono tabular-nums ${
+                              !state && overCaseBudget ? 'text-[#C81E1E] font-semibold' : ''
+                            }`}
+                          >
+                            {formatTaka(inv.cost)}
+                          </span>
                           <span aria-hidden="true">·</span>
                           <span className="font-mono tabular-nums">{inv.durationSec}s</span>
                         </div>
@@ -468,11 +646,11 @@ export const PatientChartDrawer: React.FC<PatientChartDrawerProps> = ({
                       {!state ? (
                         <button
                           type="button"
-                          disabled={gameMode === 'SHIFT' && budget < inv.cost}
+                          disabled={overCaseBudget || overHospitalFund}
                           onClick={() => onOrderInvestigation(patient.instanceId, inv.id)}
-                          className="px-3 py-1.5 text-xs font-semibold rounded-md bg-[#F1F5F9] text-[#0F2537] hover:bg-[#0D7A6F] hover:text-white disabled:opacity-40 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                          className="px-3 py-1.5 text-xs font-semibold rounded-md bg-[#F1F5F9] text-[#0F2537] hover:bg-[#0D7A6F] hover:text-white disabled:opacity-45 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                         >
-                          Order
+                          {overCaseBudget ? t(lang, 'overCaseBudget') : 'Order'}
                         </button>
                       ) : state.status === 'PENDING' ? (
                         <div className="w-24 shrink-0">
@@ -702,7 +880,7 @@ export const PatientChartDrawer: React.FC<PatientChartDrawerProps> = ({
                   Nelson Textbook Monograph Locked (OSCE Exam Mode)
                 </div>
                 <p className="text-xs text-[#475569] leading-relaxed">
-                  To preserve OSCE diagnostic integrity, the complete Nelson Part XXI disease chapter unlocks automatically as soon as you confirm your ICD-10 diagnosis in the Diagnosis tab.
+                  To preserve OSCE diagnostic integrity, the complete Nelson Textbook disease chapter unlocks automatically as soon as you confirm your ICD-10 diagnosis in the Diagnosis tab.
                 </p>
               </div>
             ) : !patient.diagnosisLocked && !revealedRefIds[patient.instanceId] ? (

@@ -2,6 +2,7 @@ import React from 'react';
 import { DEPARTMENTS } from '../data/departments';
 import { ActivePatient, DepartmentId, LanguageCode } from '../types/clinical';
 import { t } from '../utils/i18n';
+import { formatTaka } from '../utils/currency';
 import { MapPin, CheckCircle2, ArrowUpRight } from 'lucide-react';
 
 interface DepartmentsPanelProps {
@@ -38,7 +39,7 @@ export const DepartmentsPanel: React.FC<DepartmentsPanelProps> = ({
         <div className="text-left sm:text-right shrink-0">
           <div className="text-xs text-[#64748B]">{t(lang, 'budget')}</div>
           <div className="font-mono text-xl sm:text-2xl font-bold text-[#0D7A6F] tabular-nums">
-            ${budget.toLocaleString()}
+            {formatTaka(budget)}
           </div>
         </div>
       </div>
@@ -140,7 +141,7 @@ export const DepartmentsPanel: React.FC<DepartmentsPanelProps> = ({
                       >
                         <ArrowUpRight className="w-3.5 h-3.5" />
                         <span>
-                          {t(lang, 'upgradeFacility')} · ${upg.cost.toLocaleString()}
+                          {t(lang, 'upgradeFacility')} · {formatTaka(upg.cost)}
                         </span>
                       </button>
                     )}

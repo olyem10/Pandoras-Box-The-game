@@ -2,10 +2,13 @@ import React, { useMemo, useRef, useState } from 'react';
 import { ClinicalCase, LanguageCode, TextbookSectionId } from '../types/clinical';
 import { getDepartmentById } from '../data/departments';
 import { getInvestigationById } from '../data/investigations';
+import { calculateCaseDiagnosticBudget, formatTaka } from '../utils/currency';
+import { t } from '../utils/i18n';
 import {
   BookOpen,
   CheckCircle2,
   Play,
+  RotateCcw,
   Search,
   Stethoscope,
   FlaskConical,
@@ -21,7 +24,11 @@ interface TextbookReferencePanelProps {
 }
 
 const SECTION_FILTERS: { id: 'ALL' | TextbookSectionId; label: string; chapters: string }[] = [
-  { id: 'ALL', label: 'All Chapters', chapters: 'Ch. 557–573' },
+  { id: 'ALL', label: 'All Chapters', chapters: 'Part XIV & XXI' },
+  { id: 'RHEUM_ARTHRITIS_SPA', label: 'JIA, sJIA & SpA', chapters: 'Ch. 194–198' },
+  { id: 'RHEUM_CTD_MYOSITIS', label: 'SLE, JDM, JSSc & Sjögren', chapters: 'Ch. 199–203' },
+  { id: 'RHEUM_VASCULITIS_KD', label: 'KD, Behçet & Vasculitis', chapters: 'Ch. 202, 208, 210' },
+  { id: 'RHEUM_HYPERINFLAM_PAIN', label: 'MAS, SAVI, Sarcoid & Pain', chapters: 'Ch. 205–213' },
   { id: 'GLOMERULAR_HEMATURIA', label: 'Glomerular & Hematuria', chapters: 'Ch. 558–559' },
   { id: 'MULTISYSTEM_TMA', label: 'Multisystem & TMA', chapters: 'Ch. 560' },
   { id: 'TUBULOINTERSTITIAL_CYSTIC', label: 'Tubulointerstitial & Cystic', chapters: 'Ch. 561–564' },
@@ -84,17 +91,17 @@ export const TextbookReferencePanel: React.FC<TextbookReferencePanelProps> = ({
             <span aria-hidden="true">·</span>
             <span>Nelson Textbook of Pediatrics (22nd Ed.)</span>
             <span aria-hidden="true">·</span>
-            <span>Part XXI: Nephrology (Ch. 557–573)</span>
+            <span>Part XIV: Rheumatic Diseases (Ch. 194–213)</span>
             <span aria-hidden="true">·</span>
-            <span className="font-mono">pp. 3180–3259</span>
+            <span>Part XXI: Nephrology (Ch. 557–573)</span>
           </div>
           <h1 className="text-xl sm:text-2xl font-bold text-[#0F2537] tracking-tight">
             {lang === 'bn'
-              ? 'নেলসন পেডিয়াট্রিক নেফ্রোলজি রেফারেন্স লাইব্রেরি'
-              : 'Complete Pediatric Nephrology Disease Monograph Library'}
+              ? 'নেলসন পেডিয়াট্রিক নেফ্রোলজি ও রিউমাটোলজি রেফারেন্স লাইব্রেরি'
+              : 'Pediatric Nephrology & Rheumatology Monograph Library'}
           </h1>
           <p className="text-xs sm:text-sm text-[#475569] mt-1 max-w-3xl">
-            Study complete textbook monographs—etiology, pathogenesis, histopathology, clinical manifestations, diagnostic algorithms, pediatric dosing, and prognosis—or admit any disease directly onto the hospital floor.
+            Study complete Nelson textbook monographs across Part XIV (Rheumatic Diseases) and Part XXI (Nephrology)—etiology, pathogenesis, pathology, diagnostic criteria, pediatric dosing, and prognosis—or admit any case directly onto the hospital floor.
           </p>
         </div>
 
@@ -172,7 +179,7 @@ export const TextbookReferencePanel: React.FC<TextbookReferencePanelProps> = ({
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search Nelson Part XXI diseases, chapters, pathology (e.g. subepithelial humps, full-house, COL4A5, Bartter, eculizumab, Schwartz)..."
+            placeholder="Search Nelson Part XIV & XXI diseases, chapters, pathology (e.g. Kawasaki, MAS ferritin, Gottron, JIA uveitis, Takayasu, SAVI, subepithelial humps, Bartter)..."
             className="w-full pl-10 pr-4 py-2 text-sm bg-[#F8FAFC] border border-[#CBD5E1] rounded-lg text-[#0F2537] placeholder:text-[#94A3B8] focus:outline-none focus:ring-2 focus:ring-[#0D7A6F]/30"
           />
         </div>
@@ -219,7 +226,7 @@ export const TextbookReferencePanel: React.FC<TextbookReferencePanelProps> = ({
           <div className="max-h-[260px] lg:max-h-[720px] overflow-y-auto divide-y divide-[#E2E8F0]">
             {filteredCases.length === 0 ? (
               <div className="p-6 text-center text-xs text-[#64748B]">
-                No pediatric nephrology monographs match your search query.
+                No pediatric monographs match your search query.
               </div>
             ) : (
               filteredCases.map((c) => {
@@ -246,10 +253,13 @@ export const TextbookReferencePanel: React.FC<TextbookReferencePanelProps> = ({
                         {c.diagnosisName}
                       </div>
                       {isMastered && (
-                        <CheckCircle2
-                          className="w-4 h-4 text-[#047857] shrink-0 mt-0.5"
-                          aria-label="Case mastered"
-                        />
+                        <span
+                          className="inline-flex items-center gap-1 text-[10px] font-mono font-bold text-[#047857] shrink-0 mt-0.5"
+                          aria-label="Case completed OVER"
+                        >
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          <span>OVER</span>
+                        </span>
                       )}
                     </div>
                     <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-[#64748B] font-mono mt-1">
@@ -306,7 +316,7 @@ export const TextbookReferencePanel: React.FC<TextbookReferencePanelProps> = ({
                       {completedSet.has(activeCase.id) && (
                         <>
                           <span aria-hidden="true">·</span>
-                          <span className="text-[#047857] font-semibold">Completed on Rounds</span>
+                          <span className="text-[#047857] font-semibold font-mono">{t(lang, 'completedOver')}</span>
                         </>
                       )}
                     </div>
@@ -315,10 +325,23 @@ export const TextbookReferencePanel: React.FC<TextbookReferencePanelProps> = ({
                   <button
                     type="button"
                     onClick={() => onAdmitCase(activeCase)}
-                    className="w-full sm:w-auto min-h-[44px] px-4 py-2.5 text-xs font-semibold text-white bg-[#0D7A6F] hover:bg-[#0B665D] rounded-lg transition-colors flex items-center justify-center gap-2 shrink-0 sm:self-start cursor-pointer"
+                    className={`w-full sm:w-auto min-h-[44px] px-4 py-2.5 text-xs font-semibold text-white rounded-lg transition-colors flex items-center justify-center gap-2 shrink-0 sm:self-start cursor-pointer ${
+                      completedSet.has(activeCase.id)
+                        ? 'bg-[#0F2537] hover:bg-[#1E293B]'
+                        : 'bg-[#0D7A6F] hover:bg-[#0B665D]'
+                    }`}
                   >
-                    <Play className="w-3.5 h-3.5" />
-                    <span>Admit This Case to Floor</span>
+                    {completedSet.has(activeCase.id) ? (
+                      <>
+                        <RotateCcw className="w-3.5 h-3.5" />
+                        <span>{t(lang, 'repeatCase')}</span>
+                      </>
+                    ) : (
+                      <>
+                        <Play className="w-3.5 h-3.5" />
+                        <span>Admit This Case to Floor</span>
+                      </>
+                    )}
                   </button>
                 </div>
 
@@ -339,6 +362,12 @@ export const TextbookReferencePanel: React.FC<TextbookReferencePanelProps> = ({
                         .map((id) => getInvestigationById(id)?.shortName || id)
                         .join(' · ')}
                     </p>
+                    <div className="mt-1.5 text-[11px] text-[#475569]">
+                      {t(lang, 'diagnosticBudget')}:{' '}
+                      <strong className="font-mono text-[#0D7A6F] tabular-nums">
+                        {formatTaka(calculateCaseDiagnosticBudget(activeCase))}
+                      </strong>
+                    </div>
                   </div>
                 </div>
               </div>
@@ -356,7 +385,7 @@ export const TextbookReferencePanel: React.FC<TextbookReferencePanelProps> = ({
 
                 <section>
                   <h3 className="text-xs font-bold uppercase tracking-wider text-[#0D7A6F] mb-1.5">
-                    02. Pathogenesis &amp; Renal Pathology
+                    02. Pathogenesis &amp; Pathology
                   </h3>
                   <p className="text-sm text-[#1E293B] leading-relaxed">
                     {activeCase.textbookMonograph.pathogenesisAndPathology}
@@ -434,7 +463,7 @@ export const TextbookReferencePanel: React.FC<TextbookReferencePanelProps> = ({
             </div>
           ) : (
             <div className="p-10 text-center text-sm text-[#64748B]">
-              Select a pediatric nephrology disease from the index to open its complete Nelson textbook monograph.
+              Select a pediatric disease from the index to open its complete Nelson textbook monograph.
             </div>
           )}
         </div>

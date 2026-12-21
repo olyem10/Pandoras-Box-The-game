@@ -2,8 +2,8 @@ import { DepartmentDefinition, HospitalRoom } from '../types/clinical';
 
 /**
  * Victoria Pediatric Hospital — Architectural Floorplan Grid (48 x 30 tiles, 1 tile = 28px)
- * 10 Specialized Pediatric Wings designed for Pediatric Nephrology & Multisystem Child Care
- * modeled on Nelson Textbook of Pediatrics, Part XXI: Nephrology (Chapters 557–573).
+ * 10 Specialized Pediatric Wings designed for Pediatric Nephrology, Rheumatology & Multisystem Child Care
+ * modeled on Nelson Textbook of Pediatrics, Part XIV: Rheumatic Diseases (Ch. 194–213) & Part XXI: Nephrology (Ch. 557–573).
  */
 export const HOSPITAL_GRID_COLS = 48;
 export const HOSPITAL_GRID_ROWS = 30;
@@ -91,7 +91,7 @@ export const DEPARTMENTS: DepartmentDefinition[] = [
         id: 'upg_ped_abpm',
         departmentId: 'ped_ed',
         name: 'Pediatric Continuous BP & ECG Telemetry',
-        cost: 2200,
+        cost: 22000,
         description: 'Automated pediatric cuff percentile monitoring and instant hyperkalemia ECG detection in Resus Bay.',
         clinicalBenefit: '25% faster Emergency cardiac & blood pressure stabilization',
         turnaroundBonusPct: 25,
@@ -100,15 +100,15 @@ export const DEPARTMENTS: DepartmentDefinition[] = [
   },
   {
     id: 'nephrology',
-    name: 'Pediatric Nephrology',
-    nameBn: 'শিশু নেফ্রোলজি বিভাগ (Nephrology)',
-    shortCode: 'NEPH',
-    chiefTitle: 'Professor of Pediatric Nephrology',
+    name: 'Nephrology & Rheumatology',
+    nameBn: 'শিশু নেফ্রোলজি ও রিউমাটোলজি (Neph/Rheum)',
+    shortCode: 'NEPH/RH',
+    chiefTitle: 'Professor of Pediatric Nephrology & Rheumatology',
     floorTint: '#F0FDFA',
     accentHex: '#0D7A6F',
     borderHex: '#99F6E4',
-    description: 'Core pediatric glomerular, nephrotic, tubular (RTA, NDI, Bartter/Gitelman), and CKD evaluation & inpatient renal ward.',
-    facilitiesSummary: ['Glomerular & Tubular OPD Clinic', 'Inpatient Pediatric Renal Ward'],
+    description: 'Core pediatric glomerular, nephrotic, tubular (RTA, NDI, Bartter/Gitelman), JIA, SLE, JDM, systemic sclerosis, vasculitis & autoinflammatory inpatient ward.',
+    facilitiesSummary: ['Nephrology & Rheumatology OPD Clinic', 'Inpatient Medical & Infusion Ward'],
     rooms: [
       {
         id: 'neph_clinic',
@@ -153,8 +153,8 @@ export const DEPARTMENTS: DepartmentDefinition[] = [
       {
         id: 'neph_ward',
         departmentId: 'nephrology',
-        name: 'Pediatric Nephrology Ward',
-        shortCode: 'NEPH-W',
+        name: 'Pediatric Nephro-Rheum Ward',
+        shortCode: 'WARD',
         x: 14,
         y: 7,
         w: 12,
@@ -164,11 +164,11 @@ export const DEPARTMENTS: DepartmentDefinition[] = [
         capacity: 4,
         role: 'ward',
         staffName: 'Dr. N. Islam',
-        staffRole: 'Senior Renal Registrar',
+        staffRole: 'Senior Nephro-Rheum Registrar',
         equipment: [
-          { id: 'nw1', name: 'Renal Bed 1', type: 'bed', rx: 0.2, ry: 0.45 },
-          { id: 'nw2', name: 'Renal Bed 2', type: 'bed', rx: 0.5, ry: 0.45 },
-          { id: 'nw3', name: 'Renal Bed 3', type: 'bed', rx: 0.8, ry: 0.45 },
+          { id: 'nw1', name: 'Pediatric Bed 1', type: 'bed', rx: 0.2, ry: 0.45 },
+          { id: 'nw2', name: 'Pediatric Bed 2', type: 'bed', rx: 0.5, ry: 0.45 },
+          { id: 'nw3', name: 'Biologic/IVIG Bed 3', type: 'bed', rx: 0.8, ry: 0.45 },
         ],
       },
     ],
@@ -176,10 +176,10 @@ export const DEPARTMENTS: DepartmentDefinition[] = [
       {
         id: 'upg_neph_ckd_care',
         departmentId: 'nephrology',
-        name: 'Multidisciplinary CKD & ABPM Center',
-        cost: 2400,
-        description: '24-hour ambulatory blood pressure monitoring, pediatric renal dietetics, and KDIGO steroid protocol tracking.',
-        clinicalBenefit: 'Slows patient deterioration by 25% in Pediatric Nephrology wards',
+        name: 'Multidisciplinary CKD, Biologic & Rheumatology Center',
+        cost: 24000,
+        description: '24-hour ABPM, pediatric biologic infusion tracking (IL-1/IL-6/TNF/IVIG), and KDIGO/CARRA protocol monitoring.',
+        clinicalBenefit: 'Slows patient deterioration by 25% in Nephrology & Rheumatology wards',
         turnaroundBonusPct: 25,
       },
     ],
@@ -241,7 +241,7 @@ export const DEPARTMENTS: DepartmentDefinition[] = [
         id: 'upg_dial_eculiz',
         departmentId: 'dialysis',
         name: 'High-Flux PLEX & Complement Infusion',
-        cost: 3400,
+        cost: 34000,
         description: 'Rapid therapeutic plasma exchange for Goodpasture/ANCA RPGN and anti-C5 biologic infusion readiness.',
         clinicalBenefit: '30% faster apheresis & dialysis stabilization',
         turnaroundBonusPct: 30,
@@ -257,8 +257,8 @@ export const DEPARTMENTS: DepartmentDefinition[] = [
     floorTint: '#F1F5F9',
     accentHex: '#334155',
     borderHex: '#CBD5E1',
-    description: 'Renal & bladder Doppler ultrasonography, VCUG, low-dose CT, Brain MRI (PRES), and 99mTc-DTPA radionuclide scans.',
-    facilitiesSummary: ['Renal Doppler USG & CXR', 'Pediatric CT & Nuclear Scan', '3T Brain MRI Suite'],
+    description: 'Renal Doppler USG, 2D Echo (coronary z-scores), MSK/STIR MRI (myositis/sacroiliitis), CT/MR angiography (Takayasu/PAN), HRCT ILD & Brain MRI.',
+    facilitiesSummary: ['Doppler USG, 2D Echo & CXR', 'CT/CTA, HRCT & Nuclear Scan', '3T Brain & MSK/STIR MRI Suite'],
     rooms: [
       {
         id: 'rad_usg',
@@ -325,7 +325,7 @@ export const DEPARTMENTS: DepartmentDefinition[] = [
         id: 'upg_rad_doppler',
         departmentId: 'radiology',
         name: 'High-Resolution Pediatric Renal Doppler',
-        cost: 2600,
+        cost: 26000,
         description: 'Rapid microvascular renal Doppler & non-sedated fast MRI protocol for PRES and RVT.',
         clinicalBenefit: '35% faster turnaround across all pediatric imaging studies',
         turnaroundBonusPct: 35,
@@ -341,7 +341,7 @@ export const DEPARTMENTS: DepartmentDefinition[] = [
     floorTint: '#FFFBEB',
     accentHex: '#B45309',
     borderHex: '#FDE68A',
-    description: 'Specialized neonatal renal care for ARPKD (Potter sequence), congenital nephrotic syndrome, neonatal RVT, antenatal Bartter, and congenital NDI.',
+    description: 'Specialized neonatal care for ARPKD, congenital nephrotic syndrome, neonatal RVT, antenatal Bartter, congenital NDI, and Neonatal Lupus (congenital AV block).',
     facilitiesSummary: ['Neonatal Incubator & Ventilator Pod', 'Peritoneal Dialysis Neonatal Bay'],
     rooms: [
       {
@@ -392,7 +392,7 @@ export const DEPARTMENTS: DepartmentDefinition[] = [
         id: 'upg_nicu_hfov',
         departmentId: 'nicu',
         name: 'Neonatal HFOV & Infant PD Cycler',
-        cost: 3000,
+        cost: 30000,
         description: 'High-frequency ventilation for ARPKD pulmonary hypoplasia and low-volume neonatal peritoneal dialysis.',
         clinicalBenefit: 'Reduces neonatal physiological deterioration by 35%',
         turnaroundBonusPct: 25,
@@ -404,11 +404,11 @@ export const DEPARTMENTS: DepartmentDefinition[] = [
     name: 'Genetics, Eye & ENT',
     nameBn: 'জেনেটিক্স, চক্ষু ও ইএনটি (Genetics)',
     shortCode: 'GEN',
-    chiefTitle: 'Pediatric Renal Genetics Lead',
+    chiefTitle: 'Pediatric Genetics & Ophtho Lead',
     floorTint: '#EEF2FF',
     accentHex: '#4338CA',
     borderHex: '#C7D2FE',
-    description: 'Renal gene panels (COL4A5, PKHD1, PKD1, NPHS1/2, CTNS, AVPR2, SLC12A1/3), pediatric audiometry, and slit-lamp ophthalmology.',
+    description: 'Renal & autoinflammatory gene panels (COL4A5, PKHD1, TMEM173/STING, MEFV, NOD2), pediatric audiometry, slit-lamp uveitis/Schirmer exam & nailfold capillaroscopy.',
     facilitiesSummary: ['Molecular Genetics & Ophthalmology', 'Pediatric Audiology Suite'],
     rooms: [
       {
@@ -437,7 +437,7 @@ export const DEPARTMENTS: DepartmentDefinition[] = [
         id: 'upg_gen_exome',
         departmentId: 'genetics_subspec',
         name: 'Rapid Targeted Renal Gene Panel',
-        cost: 2800,
+        cost: 28000,
         description: 'Accelerated next-generation sequencing for podocytopathies, ciliopathies, Alport, and channelopathies.',
         clinicalBenefit: '35% faster genetic & syndromic diagnostic turnaround',
         turnaroundBonusPct: 35,
@@ -501,7 +501,7 @@ export const DEPARTMENTS: DepartmentDefinition[] = [
         id: 'upg_tx_hla',
         departmentId: 'surg_transplant',
         name: 'HLA Crossmatch & Tacrolimus TDM Suite',
-        cost: 3400,
+        cost: 34000,
         description: 'Rapid donor-specific antibody (DSA) flow cytometry and therapeutic drug level monitoring.',
         clinicalBenefit: 'Improves post-transplant rejection stabilization and graft survival',
         turnaroundBonusPct: 25,
@@ -510,15 +510,15 @@ export const DEPARTMENTS: DepartmentDefinition[] = [
   },
   {
     id: 'biopsy_path',
-    name: 'Biopsy & Nephro-Path',
-    nameBn: 'রেনাল বায়োপসি ও প্যাথলজি (Biopsy)',
+    name: 'Biopsy & Tissue Pathology',
+    nameBn: 'বায়োপসি ও টিস্যু প্যাথলজি (Biopsy)',
     shortCode: 'BIOPSY',
-    chiefTitle: 'Chief Pediatric Nephropathologist',
+    chiefTitle: 'Chief Pediatric Pathologist',
     floorTint: '#F0F9FF',
     accentHex: '#0369A1',
     borderHex: '#BAE6FD',
-    description: 'Ultrasound-guided percutaneous kidney biopsy with Light Microscopy (PAS/H&E), Immunofluorescence (IF), and Electron Microscopy (EM).',
-    facilitiesSummary: ['USG-Guided Renal Biopsy Suite', 'IF & Electron Microscopy Lab'],
+    description: 'Percutaneous kidney, skin, muscle, salivary gland, lymph node, and bone marrow biopsies with LM, IF, EM, and Congo red polarized microscopy.',
+    facilitiesSummary: ['USG-Guided Renal & Tissue Biopsy', 'IF, Congo Red & EM Pathology Lab'],
     rooms: [
       {
         id: 'biopsy_suite',
@@ -566,7 +566,7 @@ export const DEPARTMENTS: DepartmentDefinition[] = [
         id: 'upg_biopsy_rapid',
         departmentId: 'biopsy_path',
         name: 'Rapid Digital IF & EM Core',
-        cost: 2900,
+        cost: 29000,
         description: 'Same-day immunofluorescence (IgA, IgG, C3, C1q, PLA2R) and ultrastructural electron microscopy.',
         clinicalBenefit: '40% faster Renal Biopsy pathology turnaround',
         turnaroundBonusPct: 40,
@@ -632,7 +632,7 @@ export const DEPARTMENTS: DepartmentDefinition[] = [
         id: 'upg_lab_stat',
         departmentId: 'clinical_lab',
         name: 'STAT Pediatric Biomarker Core (NGAL/Cystatin C)',
-        cost: 2500,
+        cost: 25000,
         description: 'Automated micro-volume pediatric assays for C3/C4, Cystatin C, anti-GBM, and blood smears.',
         clinicalBenefit: '40% faster turnaround on all Clinical Laboratory tests',
         turnaroundBonusPct: 40,
@@ -648,7 +648,7 @@ export const DEPARTMENTS: DepartmentDefinition[] = [
     floorTint: '#ECFEFF',
     accentHex: '#0E7490',
     borderHex: '#A5F3FC',
-    description: 'Continuous Renal Replacement Therapy (CRRT), hypertensive encephalopathy management, pulmonary hemorrhage ventilation, and severe HUS/AKI care.',
+    description: 'CRRT, MAS/HLH cytokine storm management, hypertensive encephalopathy, alveolar hemorrhage ventilation (GPA/Goodpasture), and severe HUS/AKI care.',
     facilitiesSummary: ['5-Bed Pediatric Ventilator & CRRT Pod', 'Central Critical Care Command'],
     rooms: [
       {
@@ -681,7 +681,7 @@ export const DEPARTMENTS: DepartmentDefinition[] = [
         id: 'upg_picu_crrt',
         departmentId: 'picu',
         name: 'Pediatric CVVHDF CRRT Fleet',
-        cost: 3600,
+        cost: 36000,
         description: 'Continuous venovenous hemodiafiltration circuits calibrated for small children with hemodynamic instability.',
         clinicalBenefit: 'Reduces deterioration rate of critical PICU patients by 45%',
         turnaroundBonusPct: 30,

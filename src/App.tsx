@@ -3,10 +3,14 @@ import {
   ActivePatient,
   ClinicalCase,
   CompletedCaseRecord,
+  DeathCause,
   DepartmentId,
   ExamId,
   GameMode,
   LanguageCode,
+  SbaQuizResult,
+  TimerPreset,
+  WrongDecisionEvent,
 } from './types/clinical';
 import {
   ALL_ROOMS,
@@ -20,12 +24,14 @@ import { getInvestigationById } from './data/investigations';
 import { HospitalCanvas } from './components/HospitalCanvas';
 import { PatientChartDrawer } from './components/PatientChartDrawer';
 import { AcademicDebriefModal } from './components/AcademicDebriefModal';
+import { GameOverModal } from './components/GameOverModal';
 import { DepartmentsPanel } from './components/DepartmentsPanel';
 import { AcademicLogPanel } from './components/AcademicLogPanel';
 import { CaseAuthorPanel } from './components/CaseAuthorPanel';
 import { TextbookReferencePanel } from './components/TextbookReferencePanel';
 import { clinicalAudio, setSoundMuted } from './utils/sound';
 import { t } from './utils/i18n';
+import { calculateCaseDiagnosticBudget, formatTaka, shuffleArray } from './utils/currency';
 import {
   Volume2,
   VolumeX,
@@ -41,6 +47,8 @@ import {
   Map as MapIcon,
   ClipboardList,
   FilePlus2,
+  Clock,
+  RotateCcw,
 } from 'lucide-react';
 
 type AppScreen = 'TITLE_MENU' | 'PLAYING';
@@ -49,9 +57,33 @@ type NavSection = 'floor' | 'departments' | 'reference' | 'academic' | 'author';
 const STORAGE_KEYS = {
   RECORDS: 'victoria_ped_records_v2',
   UPGRADES: 'victoria_ped_upgrades_v2',
-  BUDGET: 'victoria_ped_budget_v2',
+  BUDGET: 'victoria_ped_budget_bdt_v3',
   CUSTOM_CASES: 'victoria_ped_custom_cases_v2',
+  TIMER_PRESET: 'victoria_ped_timer_preset_v1',
 };
+
+function getCaseTimeLimitSec(acuity: ClinicalCase['acuity'], preset: TimerPreset): number {
+  if (preset === 'STRICT') {
+    return acuity === 'CRITICAL' ? 150 : acuity === 'URGENT' ? 180 : 210;
+  }
+  if (preset === 'EXTENDED') {
+    return acuity === 'CRITICAL' ? 360 : acuity === 'URGENT' ? 450 : 540;
+  }
+  return acuity === 'CRITICAL' ? 240 : acuity === 'URGENT' ? 300 : 360;
+}
+
+function formatCountdown(seconds: number): string {
+  const clamped = Math.max(0, Math.ceil(seconds));
+  const mins = Math.floor(clamped / 60);
+  const secs = clamped % 60;
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+}
+
+function isPatientTimerFrozen(p: ActivePatient): boolean {
+  const req = p.caseData.treatments.filter((tr) => tr.isRequired);
+  const reqDone = req.filter((tr) => p.appliedTreatments.includes(tr.id)).length;
+  return p.diagnosisLocked && req.length > 0 && reqDone >= req.length;
+}
 
 function getRoomSlotTile(roomId: string, slotIndex: number): { x: number; y: number } {
   const room = getRoomById(roomId);
@@ -70,8 +102,9 @@ function getRoomSlotTile(roomId: string, slotIndex: number): { x: number; y: num
   };
 }
 
-function createActivePatient(caseData: ClinicalCase): ActivePatient {
+function createActivePatient(caseData: ClinicalCase, timerPreset: TimerPreset): ActivePatient {
   const initialRoom = getDefaultRoomForDepartment(caseData.initialDepartment);
+  const timeLimitSec = getCaseTimeLimitSec(caseData.acuity, timerPreset);
 
   return {
     instanceId: `pt_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
@@ -83,6 +116,11 @@ function createActivePatient(caseData: ClinicalCase): ActivePatient {
     y: 14.5,
     status: 'WALKING',
     stability: caseData.acuity === 'CRITICAL' ? 68 : caseData.acuity === 'URGENT' ? 84 : 94,
+    timeLimitSec,
+    timeRemainingSec: timeLimitSec,
+    lowTimeWarned: false,
+    diagnosticBudgetBdt: calculateCaseDiagnosticBudget(caseData),
+    diagnosticSpentBdt: 0,
     admittedAt: Date.now(),
     completedExams: [],
     discoveredSymptoms: [],
@@ -92,6 +130,7 @@ function createActivePatient(caseData: ClinicalCase): ActivePatient {
     diagnosisCorrect: null,
     appliedTreatments: [],
     harmEvents: [],
+    wrongDecisions: [],
     clinicalNotes: '',
     vitalsLive: { ...caseData.vitals },
   };
@@ -156,9 +195,9 @@ export default function App() {
   const [budget, setBudget] = useState<number>(() => {
     try {
       const raw = localStorage.getItem(STORAGE_KEYS.BUDGET);
-      return raw ? Number(raw) : 6500;
+      return raw ? Number(raw) : 65000;
     } catch {
-      return 6500;
+      return 65000;
     }
   });
 
@@ -189,12 +228,25 @@ export default function App() {
     }
   });
 
+  const [timerPreset, setTimerPreset] = useState<TimerPreset>(() => {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEYS.TIMER_PRESET);
+      if (raw === 'STRICT' || raw === 'STANDARD' || raw === 'EXTENDED') return raw;
+      return 'STANDARD';
+    } catch {
+      return 'STANDARD';
+    }
+  });
+
   // Live Simulation State
   const [patients, setPatients] = useState<ActivePatient[]>([]);
   const [selectedPatientId, setSelectedPatientId] = useState<string | null>(null);
   const [selectedRoomId, setSelectedRoomId] = useState<string | null>(null);
   const [focusedDepartment, setFocusedDepartment] = useState<DepartmentId | 'ALL'>('ALL');
   const [activeDebrief, setActiveDebrief] = useState<CompletedCaseRecord | null>(null);
+  const [debriefInitialTab, setDebriefInitialTab] = useState<'sba' | 'debrief' | 'monograph'>('sba');
+  const [gameOverRecord, setGameOverRecord] = useState<CompletedCaseRecord | null>(null);
+  const [casesSolvedInShift, setCasesSolvedInShift] = useState<number>(0);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [selectedCaseToAdmit, setSelectedCaseToAdmit] = useState<string>('RANDOM');
   const [mobileRosterOpen, setMobileRosterOpen] = useState(false);
@@ -204,6 +256,28 @@ export default function App() {
     [customCases]
   );
 
+  // Per-device completed cases (survived rounds): marked OVER and excluded from Admit Patient & random pool
+  const completedCaseIds = useMemo(
+    () =>
+      Array.from(
+        new Set(completedRecords.filter((r) => r.outcome !== 'DECEASED').map((r) => r.caseId))
+      ),
+    [completedRecords]
+  );
+
+  const completedCaseIdSet = useMemo(() => new Set(completedCaseIds), [completedCaseIds]);
+
+  const uncompletedCases = useMemo(
+    () => allAvailableCases.filter((c) => !completedCaseIdSet.has(c.id)),
+    [allAvailableCases, completedCaseIdSet]
+  );
+
+  useEffect(() => {
+    if (selectedCaseToAdmit !== 'RANDOM' && completedCaseIdSet.has(selectedCaseToAdmit)) {
+      setSelectedCaseToAdmit('RANDOM');
+    }
+  }, [selectedCaseToAdmit, completedCaseIdSet]);
+
   // Persist to localStorage
   useEffect(() => {
     try {
@@ -211,10 +285,11 @@ export default function App() {
       localStorage.setItem(STORAGE_KEYS.UPGRADES, JSON.stringify(installedUpgrades));
       localStorage.setItem(STORAGE_KEYS.RECORDS, JSON.stringify(completedRecords));
       localStorage.setItem(STORAGE_KEYS.CUSTOM_CASES, JSON.stringify(customCases));
+      localStorage.setItem(STORAGE_KEYS.TIMER_PRESET, timerPreset);
     } catch {
       // Ignore storage quota errors
     }
-  }, [budget, installedUpgrades, completedRecords, customCases]);
+  }, [budget, installedUpgrades, completedRecords, customCases, timerPreset]);
 
   const showToast = (msg: string) => {
     setToastMessage(msg);
@@ -232,21 +307,22 @@ export default function App() {
     setSoundMuted(next);
   };
 
-  const admitCase = (caseData: ClinicalCase) => {
+  const admitCase = (caseData: ClinicalCase, options?: { isReplay?: boolean }) => {
     const activeCount = patients.filter((p) => p.status !== 'DISCHARGED' && p.status !== 'DECEASED').length;
     if (activeCount >= 8) {
       showToast('Hospital active ward cap reached (8 concurrent cases). Complete a case to admit more.');
       return;
     }
-    const newPatient = createActivePatient(caseData);
+    const newPatient = createActivePatient(caseData, timerPreset);
     setPatients((prev) => [newPatient, ...prev]);
     setSelectedPatientId(newPatient.instanceId);
     setSelectedRoomId(null);
     setMobileRosterOpen(false);
     setActiveNav('floor');
     clinicalAudio.admit();
+    const prefix = options?.isReplay ? '[REPEAT] ' : '';
     showToast(
-      `Admitted ${caseData.patientProfile.name} (${caseData.acuity}) to ${getDepartmentById(caseData.initialDepartment).name}`
+      `${prefix}Admitted ${caseData.patientProfile.name} (${caseData.acuity} · ${formatCountdown(newPatient.timeLimitSec)} · Diag Budget ${formatTaka(newPatient.diagnosticBudgetBdt)}) to ${getDepartmentById(caseData.initialDepartment).name}`
     );
   };
 
@@ -255,8 +331,14 @@ export default function App() {
       startHospitalSession(gameMode);
       return;
     }
+    if (uncompletedCases.length === 0) {
+      showToast(
+        'All cases on this device are OVER. Repeat any case from Nelson Reference / Academic Log or reset device progress.'
+      );
+      return;
+    }
     if (selectedCaseToAdmit !== 'RANDOM') {
-      const found = allAvailableCases.find((c) => c.id === selectedCaseToAdmit);
+      const found = uncompletedCases.find((c) => c.id === selectedCaseToAdmit);
       if (found) {
         admitCase(found);
         return;
@@ -267,47 +349,59 @@ export default function App() {
         .filter((p) => p.status !== 'DISCHARGED' && p.status !== 'DECEASED')
         .map((p) => p.caseData.id)
     );
-    const pool = allAvailableCases.filter((c) => !activeCaseIds.has(c.id));
-    const source = pool.length > 0 ? pool : allAvailableCases;
+    const pool = uncompletedCases.filter((c) => !activeCaseIds.has(c.id));
+    const source = pool.length > 0 ? pool : uncompletedCases;
     const chosen = source[Math.floor(Math.random() * source.length)];
     admitCase(chosen);
+  };
+
+  const seedStarterPatients = (preset: TimerPreset) => {
+    const starterCases = shuffleArray(uncompletedCases).slice(0, 2);
+    if (starterCases.length === 0) {
+      setPatients([]);
+      setSelectedPatientId(null);
+      showToast(
+        'All clinical cases on this device are completed (OVER). Open Nelson Reference to repeat any case or reset progress.'
+      );
+      return;
+    }
+    const seeded = starterCases.map((caseItem, idx) => {
+      const pt = createActivePatient(caseItem, preset);
+      const slot = getRoomSlotTile(pt.currentRoomId, idx);
+      pt.x = slot.x;
+      pt.y = slot.y;
+      pt.status = 'WAITING';
+      return pt;
+    });
+    setPatients(seeded);
+    if (typeof window === 'undefined' || window.innerWidth >= 1024) {
+      setSelectedPatientId(seeded[0].instanceId);
+    } else {
+      setSelectedPatientId(null);
+    }
   };
 
   const startHospitalSession = (mode: GameMode) => {
     setGameMode(mode);
     setScreen('PLAYING');
     setActiveNav('floor');
+    setGameOverRecord(null);
     if (patients.filter((p) => p.status !== 'DISCHARGED' && p.status !== 'DECEASED').length === 0) {
-      // Seed 2 classic pediatric nephrology cases so Victoria Pediatric Hospital is immediately active
-      const starterCases = [
-        CLINICAL_CASES[0],
-        CLINICAL_CASES.find((c) => c.id === 'case_mcns') || CLINICAL_CASES[1],
-      ];
-      const p1 = createActivePatient(starterCases[0]);
-      const p2 = createActivePatient(starterCases[1]);
-      // Place starter patients directly in their initial rooms so doctors can diagnose immediately
-      const r1 = getRoomSlotTile(p1.currentRoomId, 0);
-      const r2 = getRoomSlotTile(p2.currentRoomId, 1);
-      p1.x = r1.x;
-      p1.y = r1.y;
-      p1.status = 'WAITING';
-      p2.x = r2.x;
-      p2.y = r2.y;
-      p2.status = 'WAITING';
-      setPatients([p1, p2]);
-      if (typeof window === 'undefined' || window.innerWidth >= 1024) {
-        setSelectedPatientId(p1.instanceId);
-      } else {
-        setSelectedPatientId(null);
-      }
+      seedStarterPatients(timerPreset);
     }
     clinicalAudio.admit();
   };
 
   // Helper to complete & grade a case (used for discharge or mortality)
-  const finalizeCaseRef = useRef<(patient: ActivePatient, outcome: 'CURED' | 'STABILIZED' | 'DECEASED') => void>(() => {});
+  const finalizeCaseRef = useRef<
+    (patient: ActivePatient, outcome: 'CURED' | 'STABILIZED' | 'DECEASED', deathCause?: DeathCause) => void
+  >(() => {});
 
-  const finalizeCase = (patient: ActivePatient, outcome: 'CURED' | 'STABILIZED' | 'DECEASED') => {
+  const finalizeCase = (
+    patient: ActivePatient,
+    outcome: 'CURED' | 'STABILIZED' | 'DECEASED',
+    deathCause?: DeathCause
+  ) => {
     const { scores, necessaryTestsOrdered } = calculateAcademicScore(patient, outcome);
     const elapsedSec = Math.max(10, Math.round((Date.now() - patient.admittedAt) / 1000));
 
@@ -321,12 +415,18 @@ export default function App() {
       mode: gameMode,
       completedAt: new Date().toISOString(),
       outcome,
+      deathCause,
       scores,
       correctDiagnosis: Boolean(patient.diagnosisCorrect),
       testsOrderedCount: Object.keys(patient.orderedInvestigations).length,
       necessaryTestsOrdered,
       totalKeyTests: patient.caseData.keyInvestigations.length,
       harmEventsCount: patient.harmEvents.length,
+      wrongDecisionsCount: patient.wrongDecisions.length,
+      wrongDecisions: patient.wrongDecisions,
+      diagnosticBudgetBdt: patient.diagnosticBudgetBdt,
+      diagnosticSpentBdt: patient.diagnosticSpentBdt,
+      isReplay: completedCaseIdSet.has(patient.caseData.id),
       timeSeconds: elapsedSec,
       caseData: patient.caseData,
     };
@@ -344,26 +444,29 @@ export default function App() {
     }
 
     if (outcome !== 'DECEASED') {
-      const reward = Math.round(650 + scores.total * 14);
+      const reward = Math.round(5000 + scores.total * 120);
       setBudget((b) => b + reward);
+      setCasesSolvedInShift((c) => c + 1);
       clinicalAudio.success();
+      setDebriefInitialTab('sba');
+      setActiveDebrief(record);
     } else {
       clinicalAudio.alert();
+      setGameOverRecord(record);
     }
-
-    setActiveDebrief(record);
   };
 
   finalizeCaseRef.current = finalizeCase;
 
-  // Real-time Simulation Tick (100ms smooth pathing, diagnostic progress, physiological deterioration)
+  // Real-time Simulation Tick (100ms smooth pathing, diagnostic progress, countdown timer, physiological deterioration)
   useEffect(() => {
-    if (screen !== 'PLAYING' || simSpeed === 0) return;
+    if (screen !== 'PLAYING' || simSpeed === 0 || activeDebrief !== null || gameOverRecord !== null) return;
 
     const dt = 0.1 * simSpeed; // seconds per tick
     const interval = setInterval(() => {
-      const newlyDeceased: ActivePatient[] = [];
+      const newlyDeceased: Array<{ patient: ActivePatient; cause: DeathCause }> = [];
       let completedLabNotice: string | null = null;
+      let lowTimeWarningName: string | null = null;
 
       setPatients((prev) =>
         prev.map((p, idx) => {
@@ -432,10 +535,21 @@ export default function App() {
             }
           }
 
-          // 3. Physiological Stability & Live Vitals
+          // 3. Physiological Stability, Case Countdown Timer & Live Vitals
           const requiredTx = p.caseData.treatments.filter((tr) => tr.isRequired);
           const appliedReqCount = requiredTx.filter((tr) => p.appliedTreatments.includes(tr.id)).length;
           const isStabilized = appliedReqCount >= requiredTx.length && requiredTx.length > 0;
+          const isCaseCompleted = p.diagnosisLocked && isStabilized;
+
+          // Countdown freezes once ICD-10 diagnosis + all required treatments are completed
+          const nextTimeRemaining = isCaseCompleted
+            ? p.timeRemainingSec
+            : Math.max(0, p.timeRemainingSec - dt);
+          let nextLowTimeWarned = Boolean(p.lowTimeWarned);
+          if (!isCaseCompleted && !nextLowTimeWarned && nextTimeRemaining <= 30 && nextTimeRemaining > 0) {
+            nextLowTimeWarned = true;
+            lowTimeWarningName = p.caseData.patientProfile.name;
+          }
 
           let nextStability = p.stability;
           if (isStabilized) {
@@ -475,31 +589,42 @@ export default function App() {
             status: nextStatus,
             orderedInvestigations: updatedInvestigations,
             stability: nextStability,
+            timeRemainingSec: nextTimeRemaining,
+            lowTimeWarned: nextLowTimeWarned,
             vitalsLive: nextVitals,
           };
 
-          if (nextStability <= 0) {
-            newlyDeceased.push(updated);
+          if (nextTimeRemaining <= 0) {
+            if (!newlyDeceased.some((d) => d.patient.instanceId === updated.instanceId)) {
+              newlyDeceased.push({ patient: updated, cause: 'TIMEOUT' });
+            }
+          } else if (nextStability <= 0) {
+            if (!newlyDeceased.some((d) => d.patient.instanceId === updated.instanceId)) {
+              newlyDeceased.push({ patient: updated, cause: 'INSTABILITY' });
+            }
           }
 
           return updated;
         })
       );
 
-      if (completedLabNotice) {
+      if (lowTimeWarningName) {
+        clinicalAudio.alert();
+        showToast(`CRITICAL TIME: ${lowTimeWarningName} has <= 30 seconds remaining to diagnose & treat!`);
+      } else if (completedLabNotice) {
         clinicalAudio.labComplete();
         showToast(completedLabNotice);
       }
 
       if (newlyDeceased.length > 0) {
-        for (const pt of newlyDeceased) {
-          finalizeCaseRef.current(pt, 'DECEASED');
+        for (const item of newlyDeceased) {
+          finalizeCaseRef.current(item.patient, 'DECEASED', item.cause);
         }
       }
     }, 100);
 
     return () => clearInterval(interval);
-  }, [screen, simSpeed, gameMode, installedUpgrades]);
+  }, [screen, simSpeed, gameMode, installedUpgrades, activeDebrief, gameOverRecord]);
 
   // Clinical Actions
   const handlePerformExam = (patientId: string, examId: ExamId) => {
@@ -523,114 +648,275 @@ export default function App() {
   const handleOrderInvestigation = (patientId: string, investigationId: string) => {
     const def = getInvestigationById(investigationId);
     if (!def) return;
-    if (gameMode === 'SHIFT' && budget < def.cost) {
-      showToast('Insufficient hospital grant for this diagnostic study.');
+    const patient = patients.find((p) => p.instanceId === patientId);
+    if (!patient || patient.orderedInvestigations[investigationId]) return;
+
+    const remainingCaseBudget = Math.max(0, patient.diagnosticBudgetBdt - patient.diagnosticSpentBdt);
+    if (def.cost > remainingCaseBudget) {
+      clinicalAudio.alert();
+      showToast(
+        `Exceeds patient's diagnostic budget: ${def.shortName} costs ${formatTaka(def.cost)}, only ${formatTaka(remainingCaseBudget)} remaining.`
+      );
       return;
     }
-    clinicalAudio.click();
+
+    if (gameMode === 'SHIFT' && budget < def.cost) {
+      clinicalAudio.alert();
+      showToast(
+        `Insufficient hospital fund (${formatTaka(budget)}) for ${def.shortName} (${formatTaka(def.cost)}).`
+      );
+      return;
+    }
     if (gameMode === 'SHIFT') {
       setBudget((b) => Math.max(0, b - def.cost));
     }
 
-    setPatients((prev) =>
-      prev.map((p) => {
-        if (p.instanceId !== patientId || p.orderedInvestigations[investigationId]) return p;
-        // If imaging, biopsy, or genetics/subspecialty consult, route patient visually to the diagnostic wing
-        const shouldRoute =
-          def.category === 'IMAGING' ||
-          def.id === 'renal_biopsy' ||
-          def.id === 'genetics_audiology_eye';
-        return {
-          ...p,
-          targetRoomId: shouldRoute ? def.targetRoomId : p.targetRoomId,
-          orderedInvestigations: {
-            ...p.orderedInvestigations,
-            [investigationId]: {
-              id: investigationId,
-              status: 'PENDING',
-              progress: 0,
-              orderedAt: Date.now(),
-            },
-          },
-        };
-      })
-    );
+    const isUnnecessary = !patient.caseData.keyInvestigations.includes(investigationId);
+    const penalty = isUnnecessary
+      ? patient.caseData.keyInvestigations.length === 0
+        ? -6
+        : -5
+      : 0;
+    const nextStability = Math.max(0, patient.stability + penalty);
+
+    const wrongEvent: WrongDecisionEvent | null = isUnnecessary
+      ? {
+          id: `wd_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          timestamp: Date.now(),
+          category: 'INVESTIGATION',
+          action: def.shortName,
+          reason:
+            patient.caseData.keyInvestigations.length === 0
+              ? 'Clinical emergency diagnosis — delaying care for unnecessary testing reduces stability.'
+              : 'Unnecessary / low-yield investigation ordered outside key diagnostic pathway.',
+          stabilityPenalty: penalty,
+        }
+      : null;
+
+    // If imaging, biopsy, or genetics/subspecialty consult, route patient visually to the diagnostic wing
+    const shouldRoute =
+      def.category === 'IMAGING' ||
+      def.id === 'renal_biopsy' ||
+      def.id === 'genetics_audiology_eye';
+
+    const updatedPatient: ActivePatient = {
+      ...patient,
+      targetRoomId: shouldRoute ? def.targetRoomId : patient.targetRoomId,
+      stability: nextStability,
+      diagnosticSpentBdt: patient.diagnosticSpentBdt + def.cost,
+      wrongDecisions: wrongEvent ? [...patient.wrongDecisions, wrongEvent] : patient.wrongDecisions,
+      orderedInvestigations: {
+        ...patient.orderedInvestigations,
+        [investigationId]: {
+          id: investigationId,
+          status: 'PENDING',
+          progress: 0,
+          orderedAt: Date.now(),
+        },
+      },
+    };
+
+    setPatients((prev) => prev.map((p) => (p.instanceId === patientId ? updatedPatient : p)));
+
+    if (isUnnecessary) {
+      clinicalAudio.alert();
+      showToast(`Unnecessary study (${def.shortName}): ${penalty}% stability penalty.`);
+    } else {
+      clinicalAudio.click();
+    }
+
+    if (nextStability <= 0) {
+      finalizeCase(updatedPatient, 'DECEASED', 'INSTABILITY');
+    }
   };
 
   const handleTransferDepartment = (patientId: string, targetDept: DepartmentId) => {
-    clinicalAudio.click();
+    const patient = patients.find((p) => p.instanceId === patientId);
+    if (!patient || patient.currentDepartment === targetDept) return;
+
     const targetRoom = getDefaultRoomForDepartment(targetDept);
-    setPatients((prev) =>
-      prev.map((p) =>
-        p.instanceId === patientId
-          ? {
-              ...p,
-              currentDepartment: targetDept,
-              targetRoomId: targetRoom.id,
-              status: 'WALKING',
-            }
-          : p
-      )
-    );
-    showToast(`Transferred patient to ${getDepartmentById(targetDept).name} (${targetRoom.name})`);
+    const isAppropriate =
+      targetDept === patient.caseData.primaryDepartment ||
+      targetDept === patient.caseData.initialDepartment ||
+      patient.caseData.treatments.some((tr) => tr.requiredDepartmentId === targetDept);
+
+    const penalty = isAppropriate ? 0 : -8;
+    const nextStability = Math.max(0, patient.stability + penalty);
+
+    const wrongEvent: WrongDecisionEvent | null = !isAppropriate
+      ? {
+          id: `wd_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          timestamp: Date.now(),
+          category: 'TRANSFER',
+          action: getDepartmentById(targetDept).name,
+          reason: `Inappropriate ward transfer not indicated for this pathology or required treatment.`,
+          stabilityPenalty: penalty,
+        }
+      : null;
+
+    const updatedPatient: ActivePatient = {
+      ...patient,
+      currentDepartment: targetDept,
+      targetRoomId: targetRoom.id,
+      status: 'WALKING',
+      stability: nextStability,
+      wrongDecisions: wrongEvent ? [...patient.wrongDecisions, wrongEvent] : patient.wrongDecisions,
+    };
+
+    setPatients((prev) => prev.map((p) => (p.instanceId === patientId ? updatedPatient : p)));
+
+    if (!isAppropriate) {
+      clinicalAudio.alert();
+      showToast(
+        `Inappropriate transfer to ${getDepartmentById(targetDept).name}: ${penalty}% stability penalty.`
+      );
+    } else {
+      clinicalAudio.click();
+      showToast(`Transferred patient to ${getDepartmentById(targetDept).name} (${targetRoom.name})`);
+    }
+
+    if (nextStability <= 0) {
+      finalizeCase(updatedPatient, 'DECEASED', 'INSTABILITY');
+    }
   };
 
   const handleConfirmDiagnosis = (patientId: string, icd10: string) => {
-    setPatients((prev) =>
-      prev.map((p) => {
-        if (p.instanceId !== patientId) return p;
-        const isCorrect = p.caseData.icd10 === icd10;
-        if (isCorrect) {
-          clinicalAudio.success();
-          showToast(`Accurate ICD-10 diagnosis confirmed: ${p.caseData.diagnosisName}`);
-        } else {
-          clinicalAudio.alert();
-          showToast(`Diagnostic mismatch logged. Peer review corrected working chart to ${p.caseData.icd10}.`);
+    const patient = patients.find((p) => p.instanceId === patientId);
+    if (!patient || patient.diagnosisLocked) return;
+
+    const isCorrect = patient.caseData.icd10 === icd10;
+    const penalty = isCorrect ? 0 : -22;
+    const nextStability = Math.max(0, patient.stability + penalty);
+
+    const wrongEvent: WrongDecisionEvent | null = !isCorrect
+      ? {
+          id: `wd_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          timestamp: Date.now(),
+          category: 'DIAGNOSIS',
+          action: `Selected ${icd10}`,
+          reason: `Incorrect primary diagnosis (true diagnosis: ${patient.caseData.icd10} ${patient.caseData.diagnosisName}).`,
+          stabilityPenalty: penalty,
         }
-        return {
-          ...p,
-          selectedDiagnosisIcd10: icd10,
-          diagnosisLocked: true,
-          diagnosisCorrect: isCorrect,
-        };
-      })
-    );
+      : null;
+
+    const updatedPatient: ActivePatient = {
+      ...patient,
+      selectedDiagnosisIcd10: icd10,
+      diagnosisLocked: true,
+      diagnosisCorrect: isCorrect,
+      stability: nextStability,
+      wrongDecisions: wrongEvent ? [...patient.wrongDecisions, wrongEvent] : patient.wrongDecisions,
+    };
+
+    setPatients((prev) => prev.map((p) => (p.instanceId === patientId ? updatedPatient : p)));
+
+    if (isCorrect) {
+      clinicalAudio.success();
+      showToast(`Accurate ICD-10 diagnosis confirmed: ${patient.caseData.diagnosisName}`);
+    } else {
+      clinicalAudio.alert();
+      showToast(
+        `Wrong diagnosis (${penalty}% stability). Chart corrected to ${patient.caseData.icd10}.`
+      );
+    }
+
+    if (nextStability <= 0) {
+      finalizeCase(updatedPatient, 'DECEASED', 'INSTABILITY');
+    }
   };
 
   const handleApplyTreatment = (patientId: string, treatmentId: string) => {
-    setPatients((prev) =>
-      prev.map((p) => {
-        if (p.instanceId !== patientId || p.appliedTreatments.includes(treatmentId)) return p;
-        const tx = p.caseData.treatments.find((item) => item.id === treatmentId);
-        if (!tx) return p;
+    const patient = patients.find((p) => p.instanceId === patientId);
+    if (!patient || patient.appliedTreatments.includes(treatmentId)) return;
 
-        const nextStability = Math.max(5, Math.min(100, p.stability + tx.stabilityDelta));
-        const nextHarmEvents = tx.isContraindicated
-          ? [
-              ...p.harmEvents,
-              {
-                treatmentName: tx.name,
-                reason: tx.contraindicationReason || 'Contraindicated for this clinical pathology.',
-              },
-            ]
-          : p.harmEvents;
+    const tx = patient.caseData.treatments.find((item) => item.id === treatmentId);
+    if (!tx) return;
 
-        if (tx.isContraindicated) {
-          clinicalAudio.alert();
-          showToast(`Safety Alert: ${tx.name} is contraindicated!`);
-        } else {
-          clinicalAudio.success();
-          showToast(`Order administered: ${tx.name}`);
+    const effectiveDelta = tx.isContraindicated ? Math.min(tx.stabilityDelta, -25) : tx.stabilityDelta;
+    const nextStability = Math.max(0, Math.min(100, patient.stability + effectiveDelta));
+
+    const nextHarmEvents = tx.isContraindicated
+      ? [
+          ...patient.harmEvents,
+          {
+            treatmentName: tx.name,
+            reason: tx.contraindicationReason || 'Contraindicated for this clinical pathology.',
+          },
+        ]
+      : patient.harmEvents;
+
+    const wrongEvent: WrongDecisionEvent | null = tx.isContraindicated
+      ? {
+          id: `wd_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          timestamp: Date.now(),
+          category: 'TREATMENT',
+          action: tx.name,
+          reason: tx.contraindicationReason || 'Contraindicated for this clinical pathology.',
+          stabilityPenalty: effectiveDelta,
         }
+      : null;
 
-        return {
-          ...p,
-          appliedTreatments: [...p.appliedTreatments, treatmentId],
-          stability: nextStability,
-          harmEvents: nextHarmEvents,
-        };
-      })
+    const updatedPatient: ActivePatient = {
+      ...patient,
+      appliedTreatments: [...patient.appliedTreatments, treatmentId],
+      stability: nextStability,
+      harmEvents: nextHarmEvents,
+      wrongDecisions: wrongEvent ? [...patient.wrongDecisions, wrongEvent] : patient.wrongDecisions,
+    };
+
+    setPatients((prev) => prev.map((p) => (p.instanceId === patientId ? updatedPatient : p)));
+
+    if (tx.isContraindicated) {
+      clinicalAudio.alert();
+      showToast(`Safety Alert: ${tx.name} is contraindicated! (${effectiveDelta}% stability)`);
+    } else {
+      clinicalAudio.success();
+      showToast(`Order administered: ${tx.name}`);
+    }
+
+    if (nextStability <= 0) {
+      finalizeCase(updatedPatient, 'DECEASED', 'INSTABILITY');
+    }
+  };
+
+  const handleSaveSbaResult = (recordId: string, result: SbaQuizResult) => {
+    setCompletedRecords((prev) =>
+      prev.map((rec) => (rec.id === recordId ? { ...rec, sbaResult: result } : rec))
     );
+    setActiveDebrief((prev) => (prev && prev.id === recordId ? { ...prev, sbaResult: result } : prev));
+    clinicalAudio.success();
+  };
+
+  const handleRetryCase = () => {
+    if (!gameOverRecord) return;
+    const retryPatient = createActivePatient(gameOverRecord.caseData, timerPreset);
+    const slot = getRoomSlotTile(retryPatient.currentRoomId, 0);
+    retryPatient.x = slot.x;
+    retryPatient.y = slot.y;
+    retryPatient.status = 'WAITING';
+    setPatients((prev) => [
+      retryPatient,
+      ...prev.filter((p) => p.status !== 'DECEASED' && p.status !== 'DISCHARGED'),
+    ]);
+    setSelectedPatientId(retryPatient.instanceId);
+    setSelectedRoomId(null);
+    setGameOverRecord(null);
+    setActiveNav('floor');
+    clinicalAudio.admit();
+    showToast(
+      `Retrying ${retryPatient.caseData.patientProfile.name} (${formatCountdown(retryPatient.timeLimitSec)} on clock)`
+    );
+  };
+
+  const handleStartNewShift = () => {
+    setGameOverRecord(null);
+    setActiveDebrief(null);
+    setCasesSolvedInShift(0);
+    setSimSpeed(1);
+    setActiveNav('floor');
+    seedStarterPatients(timerPreset);
+    clinicalAudio.admit();
+    showToast('New clinical shift started at Victoria Pediatric Hospital.');
   };
 
   const handleUpdateNotes = (patientId: string, notes: string) => {
@@ -650,7 +936,7 @@ export default function App() {
     setBudget((b) => b - cost);
     setInstalledUpgrades((prev) => [...prev, upgradeId]);
     clinicalAudio.success();
-    showToast('Hospital facility upgrade installed and active.');
+    showToast(`Hospital facility upgrade installed (${formatTaka(cost)}).`);
   };
 
   const handleSaveCustomCase = (newCase: ClinicalCase) => {
@@ -786,7 +1072,7 @@ export default function App() {
                     <span aria-hidden="true">·</span>
                     <span>Nelson Textbook of Pediatrics (22nd Ed.)</span>
                     <span aria-hidden="true">·</span>
-                    <span>Part XXI: Ch. 557–573</span>
+                    <span>Part XIV (Ch. 194–213) &amp; Part XXI (Ch. 557–573)</span>
                   </div>
                   <h1
                     className="font-display text-3xl sm:text-4xl lg:text-5xl font-extrabold text-[#0F2537] tracking-tight leading-[1.1]"
@@ -795,10 +1081,10 @@ export default function App() {
                     Pandoras Box The Game
                   </h1>
                   <div className="text-base sm:text-lg font-semibold text-[#0D7A6F] leading-snug">
-                    Pediatric Nephrology hospital &amp; academic diagnostic simulator
+                    Pediatric Nephrology &amp; Rheumatology hospital diagnostic simulator
                   </div>
                   <p className="text-sm sm:text-base text-[#475569] leading-relaxed max-w-xl">
-                    Built for pediatricians, nephrology fellows, and medical educators. Manage 10 specialized pediatric wings, work up 31 Nelson Part XXI diseases from bedside history and urine microscopy to kidney biopsy and genetics, prescribe weight-based pediatric regimens, and study complete textbook monographs for every case.
+                    Built for pediatricians, fellows, and medical educators. Manage 10 specialized pediatric wings, work up {allAvailableCases.length} Nelson Part XIV (Rheumatic Diseases) &amp; Part XXI (Nephrology) cases from bedside history and autoantibodies to biopsy and imaging, prescribe weight-based regimens, and master difficult 5-option SBA exams.
                   </p>
                 </div>
 
@@ -840,6 +1126,44 @@ export default function App() {
                         Blinded examination rounds with gentler deterioration, rubric grading, and full Nelson disease monograph unlocked after diagnosis.
                       </p>
                     </button>
+                  </div>
+
+                  {/* Case Countdown Timer Difficulty Selector */}
+                  <div className="bg-white border border-[#DCE4EC] rounded-xl p-3.5 space-y-2.5">
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <span className="font-bold text-[#0F2537] flex items-center gap-1.5">
+                        <Clock className="w-3.5 h-3.5 text-[#0D7A6F]" />
+                        <span>{t(lang, 'timerLabel')}</span>
+                      </span>
+                      <span className="text-[11px] text-[#B45309] font-medium">
+                        Timeout or 0% stability = Game Over
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-3 gap-2">
+                      {(
+                        [
+                          { id: 'STRICT', label: t(lang, 'timerStrict'), sub: '2.5–3.5m' },
+                          { id: 'STANDARD', label: t(lang, 'timerStandard'), sub: '4–6m' },
+                          { id: 'EXTENDED', label: t(lang, 'timerExtended'), sub: '6–9m' },
+                        ] as const
+                      ).map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => setTimerPreset(opt.id)}
+                          className={`min-h-[44px] px-2.5 py-2 rounded-lg border text-left transition-colors cursor-pointer ${
+                            timerPreset === opt.id
+                              ? 'bg-[#F0FDFA] border-[#0D7A6F] text-[#0F2537]'
+                              : 'bg-[#F8FAFC] border-[#DCE4EC] text-[#475569] hover:border-[#94A3B8]'
+                          }`}
+                        >
+                          <div className="text-xs font-bold leading-tight">{opt.label}</div>
+                          <div className="text-[11px] font-mono text-[#64748B] tabular-nums mt-0.5">
+                            {opt.sub}
+                          </div>
+                        </button>
+                      ))}
+                    </div>
                   </div>
 
                   <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-2.5 sm:gap-3 pt-1">
@@ -897,7 +1221,7 @@ export default function App() {
                     <div>
                       <div className="text-xs text-[#64748B]">Pandoras Box The Game · Floorplan</div>
                       <h2 className="text-base font-bold text-[#0F2537] mt-0.5">
-                        10 Pediatric Nephrology &amp; Subspecialty Wings
+                        10 Pediatric Subspecialty &amp; Critical Care Wings
                       </h2>
                     </div>
                     <Building2 className="w-5 h-5 text-[#0D7A6F] shrink-0" />
@@ -929,8 +1253,8 @@ export default function App() {
                     <div className="text-[#64748B] mt-0.5">Age/height BP, edema, growth &amp; eye/ear signs</div>
                   </div>
                   <div>
-                    <div className="font-semibold text-[#0F2537]">02. Renal Workup</div>
-                    <div className="text-[#64748B] mt-0.5">UA casts, C3/C4, FENa, Doppler, biopsy &amp; genetics</div>
+                    <div className="font-semibold text-[#0F2537]">02. Clinical Workup</div>
+                    <div className="text-[#64748B] mt-0.5">UA casts, ESR/ferritin, autoantibodies, Echo/MRI &amp; biopsy</div>
                   </div>
                   <div>
                     <div className="font-semibold text-[#0F2537]">03. Nelson Study</div>
@@ -945,7 +1269,7 @@ export default function App() {
               <div className="bg-white border border-[#DCE4EC] rounded-xl p-4 sm:p-5">
                 <div className="font-mono text-lg sm:text-2xl font-bold text-[#0F2537] tabular-nums">10 Pediatric Wings</div>
                 <div className="text-xs text-[#64748B] mt-1">
-                  Ped ED, Nephrology, Dialysis/Apheresis, PICU, Biopsy Path, Radiology, Lab, Transplant, NICU &amp; Genetics
+                  Ped ED, Nephro-Rheum, Dialysis/Apheresis, PICU, Tissue Biopsy, Radiology, Lab, Transplant, NICU &amp; Genetics
                 </div>
               </div>
               <div className="bg-white border border-[#DCE4EC] rounded-xl p-4 sm:p-5">
@@ -953,7 +1277,7 @@ export default function App() {
                   {ALL_ROOMS.length} Rooms
                 </div>
                 <div className="text-xs text-[#64748B] mt-1">
-                  HD/PD/CRRT Bays, Plasmapheresis, LM/IF/EM Pathology, Renal Doppler, Transplant Suite &amp; NICU
+                  HD/PD/CRRT Bays, Plasmapheresis, LM/IF/EM Pathology, 2D Echo/MRI, Transplant Suite &amp; NICU
                 </div>
               </div>
               <div className="bg-white border border-[#DCE4EC] rounded-xl p-4 sm:p-5">
@@ -961,7 +1285,7 @@ export default function App() {
                   {allAvailableCases.length} Nelson Cases
                 </div>
                 <div className="text-xs text-[#64748B] mt-1">
-                  Complete Part XXI curriculum (Ch. 557–573) with pediatric dosing, safety traps &amp; full monographs
+                  Nelson Part XIV (Rheumatic Diseases) &amp; Part XXI (Nephrology) with pediatric dosing &amp; monographs
                 </div>
               </div>
               <div className="bg-white border border-[#DCE4EC] rounded-xl p-4 sm:p-5">
@@ -1005,6 +1329,32 @@ export default function App() {
                 </button>
               </div>
 
+              {/* Case Timer Preset Selector */}
+              <div className="flex items-center gap-1 bg-white border border-[#DCE4EC] p-0.5 rounded-md">
+                <Clock className="w-3.5 h-3.5 text-[#0D7A6F] ml-1.5 mr-0.5 shrink-0" />
+                {(
+                  [
+                    { id: 'STRICT', label: 'Strict' },
+                    { id: 'STANDARD', label: 'Std' },
+                    { id: 'EXTENDED', label: 'Ext' },
+                  ] as const
+                ).map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setTimerPreset(opt.id)}
+                    title={`Case timer preset: ${opt.id}`}
+                    className={`px-2 py-1 text-[11px] font-semibold rounded transition-colors cursor-pointer ${
+                      timerPreset === opt.id
+                        ? 'bg-[#0F2537] text-white'
+                        : 'text-[#475569] hover:text-[#0F2537]'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+
               {/* Language Toggle */}
               <div className="flex items-center gap-1 bg-white border border-[#DCE4EC] p-0.5 rounded-md">
                 <button
@@ -1046,7 +1396,7 @@ export default function App() {
               <span aria-hidden="true">·</span>
               <span>
                 {t(lang, 'budget')}:{' '}
-                <strong className="font-mono text-[#0D7A6F]">${budget.toLocaleString()}</strong>
+                <strong className="font-mono text-[#0D7A6F]">{formatTaka(budget)}</strong>
               </span>
               <span aria-hidden="true">·</span>
               <span>
@@ -1056,7 +1406,9 @@ export default function App() {
               <span aria-hidden="true">·</span>
               <span>
                 {t(lang, 'casesSolved')}:{' '}
-                <strong className="font-mono text-[#0F2537]">{completedRecords.length}</strong>
+                <strong className="font-mono text-[#047857]">
+                  {completedCaseIds.length}/{allAvailableCases.length} OVER
+                </strong>
               </span>
             </div>
           </div>
@@ -1067,28 +1419,71 @@ export default function App() {
               {/* Left Patient Roster & Case Admission Sidebar */}
               <aside className="hidden md:flex w-[275px] bg-white border-r border-[#DCE4EC] flex-col shrink-0 overflow-hidden">
                 <div className="p-3.5 border-b border-[#DCE4EC] space-y-2.5">
-                  <div className="text-xs font-bold text-[#0F2537]">Admit Clinical Case</div>
-                  <select
-                    aria-label="Choose clinical case to admit"
-                    value={selectedCaseToAdmit}
-                    onChange={(e) => setSelectedCaseToAdmit(e.target.value)}
-                    className="w-full text-xs px-2.5 py-1.5 rounded-md border border-[#CBD5E1] bg-[#F8FAFC] text-[#0F2537] focus:outline-none focus:ring-2 focus:ring-[#0D7A6F]/30"
-                  >
-                    <option value="RANDOM">Random Triage Admission</option>
-                    {allAvailableCases.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        [{getDepartmentById(c.primaryDepartment).shortCode}] {c.title}
-                      </option>
-                    ))}
-                  </select>
-                  <button
-                    type="button"
-                    onClick={handleAdmitAction}
-                    className="w-full py-1.5 px-3 text-xs font-semibold text-white bg-[#0F2537] hover:bg-[#1E293B] rounded-md transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    <span>{t(lang, 'admitPatient')}</span>
-                  </button>
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="text-xs font-bold text-[#0F2537]">Admit Clinical Case</div>
+                    <span className="font-mono text-[10px] font-semibold text-[#047857] tabular-nums">
+                      {completedCaseIds.length}/{allAvailableCases.length} OVER
+                    </span>
+                  </div>
+                  {uncompletedCases.length === 0 ? (
+                    <div className="rounded-lg border border-[#CBE7E3] bg-[#F2FAF9] p-3 space-y-2">
+                      <div className="text-xs font-bold text-[#047857]">
+                        {t(lang, 'allCasesOver')}
+                      </div>
+                      <p className="text-[11px] text-[#475569] leading-relaxed">
+                        {lang === 'bn'
+                          ? 'এই ডিভাইসের সব কেস OVER হয়েছে। যেকোনো কেস Repeat করতে নেলসন লাইব্রেরি খুলুন অথবা প্রগ্রেস রিসেট করুন।'
+                          : 'All cases on this device are OVER. Repeat any case from the Nelson Reference Library or reset device progress.'}
+                      </p>
+                      <div className="flex flex-col gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setActiveNav('reference')}
+                          className="w-full py-1.5 px-2.5 text-xs font-semibold text-white bg-[#0D7A6F] hover:bg-[#0B665D] rounded-md transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
+                        >
+                          <BookOpen className="w-3.5 h-3.5" />
+                          <span>{t(lang, 'repeatCase')} (Nelson)</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setCompletedRecords([]);
+                            showToast('Completed case progress reset on this device.');
+                          }}
+                          className="w-full py-1.5 px-2.5 text-xs font-semibold text-[#0F2537] bg-white border border-[#CBD5E1] hover:bg-[#F8FAFC] rounded-md transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
+                        >
+                          <RotateCcw className="w-3.5 h-3.5" />
+                          <span>{t(lang, 'resetCompleted')}</span>
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <>
+                      <select
+                        aria-label="Choose clinical case to admit"
+                        value={selectedCaseToAdmit}
+                        onChange={(e) => setSelectedCaseToAdmit(e.target.value)}
+                        className="w-full text-xs px-2.5 py-1.5 rounded-md border border-[#CBD5E1] bg-[#F8FAFC] text-[#0F2537] focus:outline-none focus:ring-2 focus:ring-[#0D7A6F]/30"
+                      >
+                        <option value="RANDOM">
+                          {t(lang, 'randomUnplayed')} ({uncompletedCases.length})
+                        </option>
+                        {uncompletedCases.map((c) => (
+                          <option key={c.id} value={c.id}>
+                            [{getDepartmentById(c.primaryDepartment).shortCode}] {c.title}
+                          </option>
+                        ))}
+                      </select>
+                      <button
+                        type="button"
+                        onClick={handleAdmitAction}
+                        className="w-full py-1.5 px-3 text-xs font-semibold text-white bg-[#0F2537] hover:bg-[#1E293B] rounded-md transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>{t(lang, 'admitPatient')}</span>
+                      </button>
+                    </>
+                  )}
                 </div>
 
                 {/* Active Patient List */}
@@ -1101,6 +1496,14 @@ export default function App() {
                     activePatients.map((p) => {
                       const isSel = selectedPatientId === p.instanceId;
                       const dept = getDepartmentById(p.currentDepartment);
+                      const timerFrozen = isPatientTimerFrozen(p);
+                      const timerColor = timerFrozen
+                        ? 'text-[#047857]'
+                        : p.timeRemainingSec <= 30
+                          ? 'text-[#C81E1E]'
+                          : p.timeRemainingSec <= 60
+                            ? 'text-[#B45309]'
+                            : 'text-[#475569]';
                       return (
                         <button
                           key={p.instanceId}
@@ -1126,7 +1529,12 @@ export default function App() {
                             >
                               {p.caseData.acuity}
                             </span>
-                            <span className="font-mono text-[#64748B]">{dept.shortCode}</span>
+                            <div className="flex items-center gap-2 font-mono tabular-nums">
+                              <span className={`font-bold ${timerColor}`}>
+                                {timerFrozen ? 'STABILIZED' : formatCountdown(p.timeRemainingSec)}
+                              </span>
+                              <span className="text-[#64748B]">{dept.shortCode}</span>
+                            </div>
                           </div>
                           <div className="text-sm font-bold text-[#0F2537] mt-0.5 truncate">
                             {p.caseData.patientProfile.name}{' '}
@@ -1152,6 +1560,18 @@ export default function App() {
                             </div>
                             <span className="font-mono text-[11px] font-semibold text-[#334155] tabular-nums">
                               {Math.round(p.stability)}%
+                            </span>
+                            {p.wrongDecisions.length > 0 && (
+                              <span className="font-mono text-[10px] font-semibold text-[#C81E1E] tabular-nums">
+                                ({p.wrongDecisions.length} err)
+                              </span>
+                            )}
+                          </div>
+                          <div className="mt-1 flex items-center justify-between text-[10px] font-mono text-[#64748B] tabular-nums">
+                            <span>{t(lang, 'diagnosticBudget')}</span>
+                            <span className="text-[#0D7A6F] font-semibold">
+                              {formatTaka(Math.max(0, p.diagnosticBudgetBdt - p.diagnosticSpentBdt))}/
+                              {formatTaka(p.diagnosticBudgetBdt)}
                             </span>
                           </div>
                         </button>
@@ -1253,7 +1673,7 @@ export default function App() {
                           {lang === 'bn' ? 'ভর্তি শিশু ও কন্ট্রোল' : 'Ward Roster & Controls'}
                         </div>
                         <div className="text-[11px] font-mono text-[#64748B] tabular-nums">
-                          {activePatients.length}/8 · ${budget.toLocaleString()} · {avgRating}/100 · {completedRecords.length} solved
+                          {activePatients.length}/8 · {formatTaka(budget)} · {avgRating}/100 · {completedCaseIds.length}/{allAvailableCases.length} OVER
                         </div>
                       </div>
                       <button
@@ -1321,32 +1741,106 @@ export default function App() {
                             {muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
                           </button>
                         </div>
+
+                        {/* Mobile Timer Preset Control */}
+                        <div className="w-full flex items-center justify-between gap-2 pt-1.5 border-t border-[#E2E8F0]">
+                          <span className="text-[11px] font-semibold text-[#475569] flex items-center gap-1">
+                            <Clock className="w-3.5 h-3.5 text-[#0D7A6F]" />
+                            <span>{t(lang, 'timerLabel')}</span>
+                          </span>
+                          <div className="flex items-center gap-1 bg-white border border-[#DCE4EC] p-0.5 rounded-lg">
+                            {(
+                              [
+                                { id: 'STRICT', label: 'Strict' },
+                                { id: 'STANDARD', label: 'Standard' },
+                                { id: 'EXTENDED', label: 'Extended' },
+                              ] as const
+                            ).map((opt) => (
+                              <button
+                                key={opt.id}
+                                type="button"
+                                onClick={() => setTimerPreset(opt.id)}
+                                className={`min-h-[34px] px-2 py-1 text-[11px] font-semibold rounded-md cursor-pointer ${
+                                  timerPreset === opt.id ? 'bg-[#0F2537] text-white' : 'text-[#475569]'
+                                }`}
+                              >
+                                {opt.label}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
                       </div>
 
                       {/* Case Admission Selector */}
                       <div className="p-3.5 space-y-2.5">
-                        <div className="text-xs font-bold text-[#0F2537]">Admit Clinical Case</div>
-                        <select
-                          aria-label="Choose clinical case to admit"
-                          value={selectedCaseToAdmit}
-                          onChange={(e) => setSelectedCaseToAdmit(e.target.value)}
-                          className="w-full min-h-[42px] text-xs px-3 py-2 rounded-lg border border-[#CBD5E1] bg-[#F8FAFC] text-[#0F2537]"
-                        >
-                          <option value="RANDOM">Random Triage Admission</option>
-                          {allAvailableCases.map((c) => (
-                            <option key={c.id} value={c.id}>
-                              [{getDepartmentById(c.primaryDepartment).shortCode}] {c.title}
-                            </option>
-                          ))}
-                        </select>
-                        <button
-                          type="button"
-                          onClick={handleAdmitAction}
-                          className="w-full min-h-[44px] py-2 px-3 text-xs font-semibold text-white bg-[#0D7A6F] hover:bg-[#0B665D] rounded-lg transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
-                        >
-                          <Plus className="w-4 h-4" />
-                          <span>{t(lang, 'admitPatient')}</span>
-                        </button>
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="text-xs font-bold text-[#0F2537]">Admit Clinical Case</div>
+                          <span className="font-mono text-[11px] font-semibold text-[#047857] tabular-nums">
+                            {completedCaseIds.length}/{allAvailableCases.length} OVER
+                          </span>
+                        </div>
+                        {uncompletedCases.length === 0 ? (
+                          <div className="rounded-lg border border-[#CBE7E3] bg-[#F2FAF9] p-3 space-y-2.5">
+                            <div className="text-xs font-bold text-[#047857]">
+                              {t(lang, 'allCasesOver')}
+                            </div>
+                            <p className="text-xs text-[#475569] leading-relaxed">
+                              {lang === 'bn'
+                                ? 'এই ডিভাইসের সব কেস OVER হয়েছে। যেকোনো কেস Repeat করতে নেলসন লাইব্রেরি খুলুন অথবা প্রগ্রেস রিসেট করুন।'
+                                : 'All cases on this device are OVER. Repeat any case from the Nelson Reference Library or reset device progress.'}
+                            </p>
+                            <div className="grid grid-cols-1 gap-2">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setMobileRosterOpen(false);
+                                  setActiveNav('reference');
+                                }}
+                                className="w-full min-h-[42px] py-2 px-3 text-xs font-semibold text-white bg-[#0D7A6F] hover:bg-[#0B665D] rounded-lg transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
+                              >
+                                <BookOpen className="w-4 h-4" />
+                                <span>{t(lang, 'repeatCase')} (Nelson)</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setCompletedRecords([]);
+                                  showToast('Completed case progress reset on this device.');
+                                }}
+                                className="w-full min-h-[42px] py-2 px-3 text-xs font-semibold text-[#0F2537] bg-white border border-[#CBD5E1] hover:bg-[#F8FAFC] rounded-lg transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
+                              >
+                                <RotateCcw className="w-4 h-4" />
+                                <span>{t(lang, 'resetCompleted')}</span>
+                              </button>
+                            </div>
+                          </div>
+                        ) : (
+                          <>
+                            <select
+                              aria-label="Choose clinical case to admit"
+                              value={selectedCaseToAdmit}
+                              onChange={(e) => setSelectedCaseToAdmit(e.target.value)}
+                              className="w-full min-h-[42px] text-xs px-3 py-2 rounded-lg border border-[#CBD5E1] bg-[#F8FAFC] text-[#0F2537]"
+                            >
+                              <option value="RANDOM">
+                                {t(lang, 'randomUnplayed')} ({uncompletedCases.length})
+                              </option>
+                              {uncompletedCases.map((c) => (
+                                <option key={c.id} value={c.id}>
+                                  [{getDepartmentById(c.primaryDepartment).shortCode}] {c.title}
+                                </option>
+                              ))}
+                            </select>
+                            <button
+                              type="button"
+                              onClick={handleAdmitAction}
+                              className="w-full min-h-[44px] py-2 px-3 text-xs font-semibold text-white bg-[#0D7A6F] hover:bg-[#0B665D] rounded-lg transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
+                            >
+                              <Plus className="w-4 h-4" />
+                              <span>{t(lang, 'admitPatient')}</span>
+                            </button>
+                          </>
+                        )}
                       </div>
 
                       {/* Active Patients List */}
@@ -1362,6 +1856,14 @@ export default function App() {
                           <div className="divide-y divide-[#E2E8F0]">
                             {activePatients.map((p) => {
                               const dept = getDepartmentById(p.currentDepartment);
+                              const timerFrozen = isPatientTimerFrozen(p);
+                              const timerColor = timerFrozen
+                                ? 'text-[#047857]'
+                                : p.timeRemainingSec <= 30
+                                  ? 'text-[#C81E1E]'
+                                  : p.timeRemainingSec <= 60
+                                    ? 'text-[#B45309]'
+                                    : 'text-[#475569]';
                               return (
                                 <button
                                   key={p.instanceId}
@@ -1386,7 +1888,12 @@ export default function App() {
                                     >
                                       {p.caseData.acuity}
                                     </span>
-                                    <span className="font-mono text-[#64748B]">{dept.shortCode}</span>
+                                    <div className="flex items-center gap-2 font-mono tabular-nums">
+                                      <span className={`font-bold ${timerColor}`}>
+                                        {timerFrozen ? 'STABILIZED' : formatCountdown(p.timeRemainingSec)}
+                                      </span>
+                                      <span className="text-[#64748B]">{dept.shortCode}</span>
+                                    </div>
                                   </div>
                                   <div className="text-sm font-bold text-[#0F2537] mt-0.5 truncate">
                                     {p.caseData.patientProfile.name}{' '}
@@ -1412,6 +1919,18 @@ export default function App() {
                                     </div>
                                     <span className="font-mono text-[11px] font-semibold text-[#334155] tabular-nums">
                                       {Math.round(p.stability)}%
+                                    </span>
+                                    {p.wrongDecisions.length > 0 && (
+                                      <span className="font-mono text-[10px] font-semibold text-[#C81E1E] tabular-nums">
+                                        ({p.wrongDecisions.length} err)
+                                      </span>
+                                    )}
+                                  </div>
+                                  <div className="mt-1 flex items-center justify-between text-[11px] font-mono text-[#64748B] tabular-nums">
+                                    <span>{t(lang, 'diagnosticBudget')}</span>
+                                    <span className="text-[#0D7A6F] font-semibold">
+                                      {formatTaka(Math.max(0, p.diagnosticBudgetBdt - p.diagnosticSpentBdt))}/
+                                      {formatTaka(p.diagnosticBudgetBdt)}
                                     </span>
                                   </div>
                                 </button>
@@ -1496,11 +2015,11 @@ export default function App() {
             <div className="flex-1 overflow-y-auto">
               <TextbookReferencePanel
                 cases={allAvailableCases}
-                completedCaseIds={completedRecords.map((r) => r.caseId)}
+                completedCaseIds={completedCaseIds}
                 lang={lang}
                 onAdmitCase={(c) => {
                   setScreen('PLAYING');
-                  admitCase(c);
+                  admitCase(c, { isReplay: completedCaseIdSet.has(c.id) });
                 }}
               />
             </div>
@@ -1511,7 +2030,15 @@ export default function App() {
               <AcademicLogPanel
                 records={completedRecords}
                 totalCurriculumCases={CLINICAL_CASES.length}
-                onInspectRecord={(rec) => setActiveDebrief(rec)}
+                lang={lang}
+                onInspectRecord={(rec) => {
+                  setDebriefInitialTab('sba');
+                  setActiveDebrief(rec);
+                }}
+                onRepeatCase={(c) => {
+                  setScreen('PLAYING');
+                  admitCase(c, { isReplay: true });
+                }}
                 onClearHistory={() => {
                   setCompletedRecords([]);
                   showToast('Academic clinical log cleared.');
@@ -1571,9 +2098,31 @@ export default function App() {
         </div>
       )}
 
-      {/* Post-Case Academic Debrief Modal */}
+      {/* Post-Case Academic Debrief & 5-Option SBA Quiz Modal */}
       {activeDebrief && (
-        <AcademicDebriefModal record={activeDebrief} onClose={() => setActiveDebrief(null)} />
+        <AcademicDebriefModal
+          record={activeDebrief}
+          initialTab={debriefInitialTab}
+          onSaveSbaResult={handleSaveSbaResult}
+          onClose={() => setActiveDebrief(null)}
+        />
+      )}
+
+      {/* Mortality / Game Over Modal */}
+      {gameOverRecord && (
+        <GameOverModal
+          record={gameOverRecord}
+          lang={lang}
+          casesSolvedInShift={casesSolvedInShift}
+          onOpenDebriefAndSba={() => {
+            const rec = gameOverRecord;
+            setGameOverRecord(null);
+            setDebriefInitialTab('sba');
+            setActiveDebrief(rec);
+          }}
+          onRetryCase={handleRetryCase}
+          onStartNewShift={handleStartNewShift}
+        />
       )}
     </div>
   );

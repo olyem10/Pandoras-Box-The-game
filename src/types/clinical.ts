@@ -31,7 +31,11 @@ export type TextbookSectionId =
   | 'TUBULOINTERSTITIAL_CYSTIC'
   | 'PROTEINURIA_NEPHROTIC'
   | 'TUBULAR_TRANSPORT'
-  | 'AKI_CKD_TRANSPLANT';
+  | 'AKI_CKD_TRANSPLANT'
+  | 'RHEUM_ARTHRITIS_SPA'
+  | 'RHEUM_CTD_MYOSITIS'
+  | 'RHEUM_VASCULITIS_KD'
+  | 'RHEUM_HYPERINFLAM_PAIN';
 
 export interface RoomEquipment {
   id: string;
@@ -239,6 +243,38 @@ export interface OrderedInvestigationState {
   orderedAt: number;
 }
 
+export type TimerPreset = 'STRICT' | 'STANDARD' | 'EXTENDED';
+
+export type DeathCause = 'TIMEOUT' | 'INSTABILITY';
+
+export interface WrongDecisionEvent {
+  id: string;
+  category: 'DIAGNOSIS' | 'TREATMENT' | 'INVESTIGATION' | 'TRANSFER';
+  action: string;
+  reason: string;
+  stabilityPenalty: number;
+  timestamp: number;
+}
+
+export interface SbaQuestion {
+  id: string;
+  caseId: string;
+  topicTag: string;
+  difficulty: 'BOARD_HARD' | 'FELLOWSHIP';
+  stem: string;
+  options: [string, string, string, string, string];
+  correctIndex: 0 | 1 | 2 | 3 | 4;
+  explanation: string;
+  nelsonCitation: string;
+}
+
+export interface SbaQuizResult {
+  correct: number;
+  total: number;
+  answeredIndices: Record<string, number>;
+  completedAt: string;
+}
+
 export interface ActivePatient {
   instanceId: string;
   caseData: ClinicalCase;
@@ -249,15 +285,21 @@ export interface ActivePatient {
   y: number;
   status: 'WALKING' | 'WAITING' | 'IN_EXAM' | 'IN_DIAGNOSTICS' | 'TREATING' | 'DISCHARGED' | 'DECEASED';
   stability: number;
+  timeLimitSec: number;
+  timeRemainingSec: number;
+  lowTimeWarned?: boolean;
   admittedAt: number;
   completedExams: ExamId[];
   discoveredSymptoms: string[];
   orderedInvestigations: Record<string, OrderedInvestigationState>;
+  diagnosticBudgetBdt: number;
+  diagnosticSpentBdt: number;
   selectedDiagnosisIcd10: string | null;
   diagnosisLocked: boolean;
   diagnosisCorrect: boolean | null;
   appliedTreatments: string[];
   harmEvents: { treatmentName: string; reason: string }[];
+  wrongDecisions: WrongDecisionEvent[];
   clinicalNotes: string;
   vitalsLive: VitalSigns;
 }
@@ -272,6 +314,7 @@ export interface CompletedCaseRecord {
   mode: GameMode;
   completedAt: string;
   outcome: 'CURED' | 'STABILIZED' | 'DECEASED';
+  deathCause?: DeathCause;
   scores: {
     total: number;
     historyAndExam: number;
@@ -283,7 +326,13 @@ export interface CompletedCaseRecord {
   testsOrderedCount: number;
   necessaryTestsOrdered: number;
   totalKeyTests: number;
+  diagnosticBudgetBdt?: number;
+  diagnosticSpentBdt?: number;
+  isReplay?: boolean;
   harmEventsCount: number;
+  wrongDecisionsCount?: number;
+  wrongDecisions?: WrongDecisionEvent[];
+  sbaResult?: SbaQuizResult;
   timeSeconds: number;
   caseData: ClinicalCase;
 }
